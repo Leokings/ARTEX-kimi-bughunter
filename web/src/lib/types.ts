@@ -36,6 +36,8 @@ export interface Task {
   active_llm_profile_id?: number; // profile used by the next LLM call
   llm_failover_state?: "default" | "ready" | "chain_exhausted" | string;
   llm_failover_reason?: string;
+  llm_wait_until?: string; // RFC3339: waiting for a Claude subscription window to reset (claude-oauth); absent = not waiting
+  llm_wait_reason?: string;
   source_task_ids?: string[]; // directly related tasks inherited as read-only context
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
@@ -1191,7 +1193,7 @@ export type LLMPolicyInput = Pick<
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway";
+  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway" | "claude-oauth";
   base_url?: string;
   proxy?: string;
   model: string;
@@ -1992,4 +1994,43 @@ export interface SharedBrowserInput {
 export interface InterceptPendingSummary {
   total: number;
   agents: { agent_name: string; count: number }[];
+}
+
+// GET /api/llm/claude-usage: the Claude subscription's usage windows, read
+// server-side from the Claude OAuth usage endpoint and cached briefly.
+export interface ClaudeUsageWindow {
+  /** False when Claude did not report the window: show it as unavailable, not 0%. */
+  available: boolean;
+  /** Percent used, 0-100. */
+  utilization: number | null;
+  /** RFC 3339 UTC. */
+  resets_at: string | null;
+  /** Server display name of a model-scoped window (e.g. "Fable"). */
+  label?: string;
+}
+
+export type ClaudeUsageReason =
+  | "no_credentials"
+  | "login_expired"
+  | "unauthorized"
+  | "forbidden"
+  | "rate_limited"
+  | "upstream_error"
+  | "network_error";
+
+export interface ClaudeUsage {
+  /** "ok": windows hold data (stale when the latest attempt failed); "unavailable": none. */
+  status: "ok" | "unavailable";
+  reason?: ClaudeUsageReason;
+  error?: string;
+  source?: "env" | "login";
+  stale: boolean;
+  fetched_at: string | null;
+  checked_at: string | null;
+  next_refresh_at: string | null;
+  windows: {
+    five_hour: ClaudeUsageWindow;
+    seven_day: ClaudeUsageWindow;
+    fable: ClaudeUsageWindow;
+  };
 }

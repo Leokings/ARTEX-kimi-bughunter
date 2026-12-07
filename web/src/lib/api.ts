@@ -27,6 +27,7 @@ import type {
   ChatAttachment,
   ChatBridge,
   ChatBridgeIdentity,
+  ClaudeUsage,
   CommandRecord,
   Company,
   CompanyScopeMutation,
@@ -526,6 +527,8 @@ export const api = {
   taskCoverageGraph: (id: string) => get<CoverageGraphData>(`/tasks/${id}/coverage-graph`),
   // Global llm_usage aggregate (the dashboard's new token view): totals per profile + daily buckets.
   usageStats: (days = 365) => get<UsageStats>(`/tokens/usage?days=${days}`),
+  // Claude subscription windows (5-hour, weekly, Fable weekly), cached server-side.
+  claudeUsage: () => get<ClaudeUsage>("/llm/claude-usage"),
   // ---- Goal management (overview) ----
   // All goals of this task (text/vulnclass/state).
   taskGoals: (id: string) =>
