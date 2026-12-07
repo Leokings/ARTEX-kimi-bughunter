@@ -155,10 +155,6 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
     if (next) syncDraft();
   };
 
-  const handleProfileIDsChange = (next: string[]) => {
-    dispatch({ type: "profileIDsChanged", profileIDs: next });
-  };
-
   const save = async () => {
     dispatch({ type: "request/started", key: "save" });
     try {
@@ -238,7 +234,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           value={profileIDs}
           rotate={llmRotate}
           onRotateChange={(rotate) => dispatch({ type: "rotateChanged", rotate })}
-          onValueChange={handleProfileIDsChange}
+          onValueChange={(profileIDs) => dispatch({ type: "profileIDsChanged", profileIDs })}
           activeProfileId={activeProfileID}
           onActiveProfileChange={(next) => dispatch({ type: "activeProfileChanged", activeProfileID: next })}
           inputId="task-llm-profiles"

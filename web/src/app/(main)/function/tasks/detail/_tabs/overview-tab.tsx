@@ -33,6 +33,12 @@ import { api, type TaskEgressView } from "@/lib/api";
 import { formatBytes, formatShortDateTime, formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
+import {
+  egressEntryKey,
+  egressRecentLimit,
+  newestFirstEgressEntries,
+  olderEgressEntriesHidden,
+} from "@/lib/task-egress-view";
 import type {
   AssetInterceptKind,
   AssetInterceptRule,
@@ -164,21 +170,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
-  const startEditGoal = (g: TaskGoal) => {
-    dispatch({ type: "goalEditStarted", goal: g });
-  };
-
-  const cancelEditGoal = () => {
-    dispatch({ type: "goalEditCancelled" });
-  };
-
   const saveEditGoal = async (g: TaskGoal) => {
     const text = editText.trim();
     if (!text) return;
     dispatch({ type: "request/started", key: "goals" });
     try {
       await api.updateGoal(taskId, g.id, text, editVuln.trim() || undefined);
-      cancelEditGoal();
+      dispatch({ type: "goalEditCancelled" });
       await loadGoals();
     } catch (e) {
       dispatch({ type: "request/failed", key: "goals", error: e instanceof Error ? e.message : t("Failed to save") });
@@ -224,21 +222,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
-  const startEditConstraint = (c: TaskConstraint) => {
-    dispatch({ type: "constraintEditStarted", constraint: c });
-  };
-
-  const cancelEditConstraint = () => {
-    dispatch({ type: "constraintEditCancelled" });
-  };
-
   const saveEditConstraint = async (c: TaskConstraint) => {
     const text = editConText.trim();
     if (!text) return;
     dispatch({ type: "request/started", key: "constraints" });
     try {
       await api.updateConstraint(taskId, c.id, text, editConKind);
-      cancelEditConstraint();
+      dispatch({ type: "constraintEditCancelled" });
       await loadConstraints();
     } catch (e) {
       dispatch({
@@ -284,31 +274,29 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
-  const markRerun = (key: string, on: boolean) => dispatch({ type: "rerunMarked", key, on });
-
   // Re-run one: set back to open (optimistic local state update, 3s poll as backstop); a worker re-claims it and runs from scratch.
   const rerunOne = async (id: string) => {
-    markRerun(id, true);
+    dispatch({ type: "rerunMarked", key: id, on: true });
     try {
       await api.rerunIntent(taskId, id);
       dispatch({ type: "intentRerun", id });
     } catch {
       // Ignore failures: the next poll still shows blocked and the user can click again
     } finally {
-      markRerun(id, false);
+      dispatch({ type: "rerunMarked", key: id, on: false });
     }
   };
 
   // Re-run all of this task's blocked intents in bulk.
   const rerunAll = async () => {
-    markRerun("__all__", true);
+    dispatch({ type: "rerunMarked", key: "__all__", on: true });
     try {
       await api.rerunBlocked(taskId);
       dispatch({ type: "blockedIntentsRerun" });
     } catch {
       // ignore
     } finally {
-      markRerun("__all__", false);
+      dispatch({ type: "rerunMarked", key: "__all__", on: false });
     }
   };
 
@@ -469,7 +457,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       onChange={(e) => dispatch({ type: "goalEditorChanged", patch: { text: e.target.value } })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") void saveEditGoal(g);
-                        if (e.key === "Escape") cancelEditGoal();
+                        if (e.key === "Escape") dispatch({ type: "goalEditCancelled" });
                       }}
                       disabled={goalBusy}
                       autoFocus
@@ -481,7 +469,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       onChange={(e) => dispatch({ type: "goalEditorChanged", patch: { vulnclass: e.target.value } })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") void saveEditGoal(g);
-                        if (e.key === "Escape") cancelEditGoal();
+                        if (e.key === "Escape") dispatch({ type: "goalEditCancelled" });
                       }}
                       disabled={goalBusy}
                     />
@@ -499,7 +487,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       variant="ghost"
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy}
-                      onClick={cancelEditGoal}
+                      onClick={() => dispatch({ type: "goalEditCancelled" })}
                     >
                       <XIcon className="size-3.5" />
                     </Button>
@@ -518,7 +506,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       variant="ghost"
                       className="h-6 shrink-0 px-1.5"
                       disabled={goalBusy}
-                      onClick={() => startEditGoal(g)}
+                      onClick={() => dispatch({ type: "goalEditStarted", goal: g })}
                     >
                       <PencilIcon className="size-3.5" />
                     </Button>
@@ -617,7 +605,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       onChange={(e) => dispatch({ type: "constraintEditorChanged", patch: { text: e.target.value } })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") void saveEditConstraint(c);
-                        if (e.key === "Escape") cancelEditConstraint();
+                        if (e.key === "Escape") dispatch({ type: "constraintEditCancelled" });
                       }}
                       disabled={conBusy}
                       autoFocus
@@ -636,7 +624,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       variant="ghost"
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy}
-                      onClick={cancelEditConstraint}
+                      onClick={() => dispatch({ type: "constraintEditCancelled" })}
                     >
                       <XIcon className="size-3.5" />
                     </Button>
@@ -658,7 +646,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       variant="ghost"
                       className="h-6 shrink-0 px-1.5"
                       disabled={conBusy}
-                      onClick={() => startEditConstraint(c)}
+                      onClick={() => dispatch({ type: "constraintEditStarted", constraint: c })}
                     >
                       <PencilIcon className="size-3.5" />
                     </Button>
@@ -1123,8 +1111,12 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
   const domains = view?.domains ?? [];
   const cidrs = view?.cidrs ?? [];
   const allowRuleCount = view?.allow_rule_count ?? 0;
-  // Newest first, whether the backend appended the entries oldest- or newest-first.
-  const recent = [...(view?.entries ?? [])].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 10);
+  // Newest first, whether the backend appended the entries oldest- or
+  // newest-first. The notice below also fires when this cap hides entries the
+  // response still carries, so a slice of 11 to 100 is not silently truncated.
+  const allEntries = view?.entries ?? [];
+  const recent = newestFirstEgressEntries(allEntries, egressRecentLimit);
+  const olderHidden = olderEgressEntriesHidden(allEntries.length, recent.length, Boolean(view?.entries_truncated));
 
   return (
     <Card>
@@ -1177,9 +1169,9 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
 
         {recent.length > 0 ? (
           <div className="flex flex-col gap-1">
-            {recent.map((entry) => (
+            {recent.map((entry, i) => (
               <div
-                key={`${entry.ts}-${entry.host}-${entry.port}-${entry.protocol}-${entry.bytes}`}
+                key={egressEntryKey(i, entry)}
                 className="flex items-center gap-2 rounded-md border px-2 py-1 text-xs"
               >
                 <span className="min-w-0 flex-1 truncate font-mono">
@@ -1194,9 +1186,7 @@ function TaskEgressCard({ taskId }: { taskId: string }) {
         ) : (
           <p className="text-muted-foreground text-xs">{t("No decisions recorded yet.")}</p>
         )}
-        {view?.entries_truncated ? (
-          <p className="text-muted-foreground text-xs">{t("Older entries are not shown.")}</p>
-        ) : null}
+        {olderHidden ? <p className="text-muted-foreground text-xs">{t("Older entries are not shown.")}</p> : null}
       </CardContent>
     </Card>
   );
@@ -1321,10 +1311,6 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
       // previous task must not leave the next task's form disabled.
       dispatch({ type: "request/finished", key: "save" });
     }
-  }
-
-  function startEdit(r: AssetInterceptRule) {
-    dispatch({ type: "editStarted", rule: r });
   }
 
   async function saveEdit(r: AssetInterceptRule) {
@@ -1568,7 +1554,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     variant="ghost"
                     className="h-6 shrink-0 px-1.5"
                     disabled={busy}
-                    onClick={() => startEdit(r)}
+                    onClick={() => dispatch({ type: "editStarted", rule: r })}
                   >
                     <PencilIcon className="size-3.5" />
                   </Button>
