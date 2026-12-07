@@ -10,13 +10,6 @@
 
 </div>
 
----
-
-> **中文简介**：这是 [BaaRai/ARTEX](https://github.com/BaaRai/ARTEX) 的 fork，只多了一层订阅桥接：
-> 让 ARTEX 走 Claude Code 订阅的流量。新增一种 LLM 格式 `claude-oauth`，由一个 Node sidecar 驱动
-> Claude Agent SDK（底下跑的是原版 Claude Code CLI），planner、worker、主代理和聊天全部用
-> `claude setup-token` 拿到的订阅凭据，不再按 token 付 API 费。额度快用完时任务会在干净的节点挂起，
-> 窗口重置后自己续跑，绝不切到付费 API。除此之外和上游完全一致，可以直接合并上游更新。
 
 ## What this is
 
