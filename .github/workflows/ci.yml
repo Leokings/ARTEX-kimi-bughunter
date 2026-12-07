@@ -17,6 +17,7 @@ jobs:
     outputs:
       go: ${{ steps.filter.outputs.go }}
       web: ${{ steps.filter.outputs.web }}
+      sidecar: ${{ steps.filter.outputs.sidecar }}
       python: ${{ steps.filter.outputs.python }}
       shell: ${{ steps.filter.outputs.shell }}
     steps:
@@ -41,6 +42,9 @@ jobs:
               - '!*.md'
             web:
               - 'web/**'
+              - '.github/**'
+            sidecar:
+              - 'sidecar/**'
               - '.github/**'
             python:
               - '**/*.py'
@@ -242,6 +246,25 @@ jobs:
       - run: npm run test:markdown
       - run: npm run test:scroll-to-bottom
       - run: npm run build:static
+
+  sidecar:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.sidecar == 'true') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sidecar/claude-bridge
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sidecar/claude-bridge/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
 
   python:
     needs: changes
