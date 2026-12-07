@@ -2861,5 +2861,12 @@
   "decisions from egress.jsonl": "décisions issues de egress.jsonl",
   "The per-task audit file is not being written yet.": "Le fichier d'audit de la tâche n'est pas encore écrit.",
   "No decisions recorded yet.": "Aucune décision enregistrée pour l'instant.",
-  "Older entries are not shown.": "Les entrées plus anciennes ne sont pas affichées."
+  "Older entries are not shown.": "Les entrées plus anciennes ne sont pas affichées.",
+  "No CLAUDE_CODE_OAUTH_TOKEN saved; cannot be called": "Aucun CLAUDE_CODE_OAUTH_TOKEN enregistré ; appel impossible",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; the profile runs only on this token, stored encrypted like an API key. No API key or base URL is used.": "Exécutez <b>claude setup-token</b> sur une machine dotée d'un navigateur et collez le jeton ici ; le profil ne fonctionne qu'avec ce jeton, stocké chiffré comme une clé d'API. Aucune clé d'API ni URL de base n'est utilisée.",
+  "Save and resume now": "Enregistrer et reprendre maintenant",
+  "Subscription limit · resumes {time}": "Limite de l'abonnement · reprise le {time}",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "La liste reprend les modèles que l'API Models d'Anthropic renvoie pour ce jeton, ou la liste de Claude Code si cette requête échoue ; vous pouvez aussi saisir n'importe quel identifiant de modèle complet.",
+  "Waiting for the Claude subscription to reset": "En attente de la réinitialisation de l'abonnement Claude",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Le travail s'est arrêté à un point propre et reprendra de lui-même le {time} ; aucun autre profil LLM n'est utilisé. Enregistrer le relance maintenant : si l'abonnement est toujours à sa limite, la tâche attend de nouveau."
 }

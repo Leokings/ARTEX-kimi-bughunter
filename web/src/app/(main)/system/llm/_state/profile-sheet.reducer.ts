@@ -6,7 +6,7 @@ import {
   requestReducer,
 } from "@/lib/reducers/request";
 import { setSlice } from "@/lib/reducers/slice";
-import type { LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMModelInfo, LLMProfile, LLMRetryOverride } from "@/lib/types";
 
 export function profileAffinityModes(
   profile?: Partial<LLMProfile> | null,
@@ -20,7 +20,7 @@ export function profileAffinityModes(
 
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
 // keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1).
-export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway";
+export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway" | "claude-oauth";
 
 export type ProfileForm = {
   name: string;
@@ -66,6 +66,8 @@ export type ModelPicker = {
   open: boolean;
   /** Filter text for the loaded list; reset on open/close. */
   query: string;
+  info: Record<string, LLMModelInfo>;
+  error: string;
 };
 
 type ProfileSheetRequest = "test" | "save" | "models";
@@ -89,12 +91,13 @@ export type ProfileSheetAction =
   /** Ticking "clear saved headers" empties the typed headers. */
   | { type: "clearCustomHeadersChanged"; clear: boolean }
   | { type: "modelsLoadStarted" }
-  | { type: "modelsLoaded"; models: string[] }
+  | { type: "modelsLoaded"; models: string[]; info?: LLMModelInfo[]; open?: boolean }
+  | { type: "modelsLoadFailed"; error: string }
   | { type: "modelsOpenChanged"; open: boolean }
   | { type: "modelQueryChanged"; query: string }
   | { type: "modelPicked"; model: string };
 
-const CLOSED_PICKER: ModelPicker = { items: [], open: false, query: "" };
+const CLOSED_PICKER: ModelPicker = { items: [], open: false, query: "", info: {}, error: "" };
 
 export function createProfileSheetState(form: ProfileForm, keyHint: string): ProfileSheetState {
   return { form, keyHint, models: CLOSED_PICKER, requests: createRequests(["test", "save", "models"]) };
@@ -119,11 +122,19 @@ export function profileSheetReducer(state: ProfileSheetState, action: ProfileShe
     case "modelsLoadStarted":
       return {
         ...state,
-        models: { ...state.models, items: [], query: "" },
+        models: { ...state.models, items: [], query: "", info: {}, error: "" },
         requests: requestReducer<ProfileSheetRequest>(state.requests, { type: "request/started", key: "models" }),
       };
-    case "modelsLoaded":
-      return { ...state, models: { ...state.models, items: action.models, open: true } };
+    case "modelsLoaded": {
+      const info: Record<string, LLMModelInfo> = {};
+      for (const m of action.info ?? []) if (m?.value) info[m.value] = m;
+      return {
+        ...state,
+        models: { ...state.models, items: action.models, info, error: "", open: action.open ?? true },
+      };
+    }
+    case "modelsLoadFailed":
+      return { ...state, models: { ...state.models, error: action.error } };
     case "modelsOpenChanged":
       return {
         ...state,

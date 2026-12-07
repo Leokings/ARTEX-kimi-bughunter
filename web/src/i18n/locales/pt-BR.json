@@ -2861,5 +2861,12 @@
   "decisions from egress.jsonl": "decisões de egress.jsonl",
   "The per-task audit file is not being written yet.": "O arquivo de auditoria da tarefa ainda não está sendo gravado.",
   "No decisions recorded yet.": "Nenhuma decisão registrada ainda.",
-  "Older entries are not shown.": "Entradas mais antigas não são exibidas."
+  "Older entries are not shown.": "Entradas mais antigas não são exibidas.",
+  "No CLAUDE_CODE_OAUTH_TOKEN saved; cannot be called": "Nenhum CLAUDE_CODE_OAUTH_TOKEN salvo; não é possível chamar",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; the profile runs only on this token, stored encrypted like an API key. No API key or base URL is used.": "Execute <b>claude setup-token</b> em uma máquina com navegador e cole o token aqui; o perfil funciona apenas com este token, armazenado criptografado como uma chave de API. Nenhuma chave de API ou URL base é usada.",
+  "Save and resume now": "Salvar e retomar agora",
+  "Subscription limit · resumes {time}": "Limite da assinatura · retoma em {time}",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "A lista traz os modelos que a API Models da Anthropic retorna para este token, ou a lista do Claude Code se essa requisição falhar; também é possível digitar qualquer ID de modelo completo.",
+  "Waiting for the Claude subscription to reset": "Aguardando a redefinição da assinatura do Claude",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "O trabalho parou em um ponto seguro e será retomado sozinho em {time}; nenhum outro perfil de LLM é usado. Salvar retoma agora: se a assinatura ainda estiver no limite, a tarefa volta a aguardar."
 }

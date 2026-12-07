@@ -11,6 +11,7 @@ import {
   BrainIcon,
   CheckIcon,
   CircleAlertIcon,
+  ClockIcon,
   FolderOpenIcon,
   PauseIcon,
   PlayIcon,
@@ -48,6 +49,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatShortDateTime } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
 
@@ -107,6 +109,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
 
   const chain = taskProfileIDs(task);
   const exhausted = task.llm_failover_state === "chain_exhausted";
+  const waitingUntil = task.llm_wait_until ? formatShortDateTime(task.llm_wait_until, { seconds: false }) : "";
   // The chain can be edited in any state, terminal included: after the task ends the main agent conversation still uses this chain,
   // and a broken model on it must be replaceable, or a completed task could no longer be interacted with.
   const terminal = ["done", "failed", "timeout"].includes(task.status);
@@ -117,11 +120,12 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   if (exhausted) activeID = "";
   if (task.active_llm_profile_id) activeID = String(task.active_llm_profile_id);
   const activeProfile = profiles.find((profile) => profile.id === activeID);
-  const currentLabel = exhausted
+  let currentLabel = exhausted
     ? t("Configuration chain exhausted")
     : task.llm_rotate
       ? t("Worker rotation ({count})", { count: chain.length })
       : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
+  if (waitingUntil) currentLabel = t("Subscription limit · resumes {time}", { time: waitingUntil });
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
   const currentTitle = [
@@ -137,6 +141,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   if (terminal) editorDescription = t("The task has ended; changes only affect subsequent main agent conversations.");
   let saveLabel = t("Save");
   if (exhausted) saveLabel = t("Save and reset");
+  if (waitingUntil) saveLabel = t("Save and resume now");
   if (saving) saveLabel = t("Saving");
 
   const syncDraft = React.useCallback(() => {
@@ -184,7 +189,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           aria-label={t("View or switch the task LLM config")}
           title={currentTitle}
         >
-          <BrainIcon data-icon="inline-start" />
+          {waitingUntil ? <ClockIcon data-icon="inline-start" /> : <BrainIcon data-icon="inline-start" />}
           <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
           {!task.llm_rotate && backupCount > 0 && (
             <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>
@@ -198,6 +203,20 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           </PopoverTitle>
           <PopoverDescription>{editorDescription}</PopoverDescription>
         </PopoverHeader>
+
+        {waitingUntil && (
+          <Alert>
+            <ClockIcon />
+            <AlertTitle>{t("Waiting for the Claude subscription to reset")}</AlertTitle>
+            <AlertDescription>
+              {t(
+                "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.",
+                { time: waitingUntil },
+              )}
+              {task.llm_wait_reason ? ` (${task.llm_wait_reason})` : ""}
+            </AlertDescription>
+          </Alert>
+        )}
 
         {exhausted && (
           <Alert variant="destructive">

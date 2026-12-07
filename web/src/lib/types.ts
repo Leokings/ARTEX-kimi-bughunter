@@ -36,6 +36,8 @@ export interface Task {
   active_llm_profile_id?: number; // profile used by the next LLM call
   llm_failover_state?: "default" | "ready" | "chain_exhausted" | string;
   llm_failover_reason?: string;
+  llm_wait_until?: string;
+  llm_wait_reason?: string;
   source_task_ids?: string[]; // directly related tasks inherited as read-only context
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
@@ -1189,10 +1191,17 @@ export type LLMPolicyInput = Pick<
   "session_header_key" | "session_header_mode" | "session_recovery_mode" | "prompt_cache_key_mode"
 > & { provider: string; base_url: string };
 
+export interface LLMModelInfo {
+  value: string;
+  resolved_model?: string;
+  display_name?: string;
+  description?: string;
+}
+
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway";
+  format: "openai" | "anthropic" | "openai-responses" | "ollama" | "bedrock-gateway" | "claude-oauth";
   base_url?: string;
   proxy?: string;
   model: string;

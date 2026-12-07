@@ -2861,5 +2861,12 @@
   "decisions from egress.jsonl": "egress.jsonl içindeki kararlar",
   "The per-task audit file is not being written yet.": "Görev denetim dosyası henüz yazılmıyor.",
   "No decisions recorded yet.": "Henüz karar kaydedilmedi.",
-  "Older entries are not shown.": "Daha eski kayıtlar gösterilmiyor."
+  "Older entries are not shown.": "Daha eski kayıtlar gösterilmiyor.",
+  "No CLAUDE_CODE_OAUTH_TOKEN saved; cannot be called": "Kayıtlı CLAUDE_CODE_OAUTH_TOKEN yok; çağrılamaz",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; the profile runs only on this token, stored encrypted like an API key. No API key or base URL is used.": "Tarayıcısı olan bir makinede <b>claude setup-token</b> komutunu çalıştırın ve token'ı buraya yapıştırın; profil yalnızca bu token ile çalışır ve token bir API anahtarı gibi şifrelenmiş olarak saklanır. API anahtarı veya temel URL kullanılmaz.",
+  "Save and resume now": "Kaydet ve şimdi devam et",
+  "Subscription limit · resumes {time}": "Abonelik sınırı · {time} itibarıyla devam eder",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "Liste, Anthropic Models API'nin bu token için döndürdüğü modellerden oluşur; bu istek başarısız olursa Claude Code'un listesi gösterilir. Bunun yerine herhangi bir tam model kimliği de yazılabilir.",
+  "Waiting for the Claude subscription to reset": "Claude aboneliğinin sıfırlanması bekleniyor",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Çalışma temiz bir noktada durdu ve {time} itibarıyla kendiliğinden devam edecek; başka bir LLM profili kullanılmaz. Kaydetmek işi şimdi sürdürür: abonelik hâlâ sınırındaysa görev yeniden bekler."
 }

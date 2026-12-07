@@ -84,6 +84,9 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
   ollama: t("Only selectable for the openai format. Ollama's field name is fixed as max_tokens."),
 };
 const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
+// claude-oauth defaults, mirrored from agent/claude_bridge.go (applied server-side when left empty).
+const CLAUDE_OAUTH_DEFAULT_MODEL = "opus";
+const CLAUDE_OAUTH_DEFAULT_EFFORT = "high";
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
   { value: "low", label: "low" },
@@ -108,7 +111,10 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
     return {
       label: t("No Key configured"),
       cls: "border-muted-foreground/40 text-muted-foreground",
-      hint: t("No API Key set; cannot be called"),
+      hint:
+        p.format === "claude-oauth"
+          ? t("No CLAUDE_CODE_OAUTH_TOKEN saved; cannot be called")
+          : t("No API Key set; cannot be called"),
     };
   }
   if (m?.state === "tripped") {
@@ -348,7 +354,8 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
       profile?.format === "openai" ||
       profile?.format === "openai-responses" ||
       profile?.format === "ollama" ||
-      profile?.format === "bedrock-gateway"
+      profile?.format === "bedrock-gateway" ||
+      profile?.format === "claude-oauth"
         ? profile.format
         : "anthropic",
     // UI-only preset, never stored: re-derived from the saved base URL when a profile reopens.
@@ -426,12 +433,14 @@ function ProfileSheet({
     clearCustomHeaders,
     retry,
   } = form;
-  const { items: models, open: modelsOpen, query: modelQuery } = state.models;
+  const { items: models, open: modelsOpen, query: modelQuery, info: modelInfo, error: modelsError } = state.models;
   const testing = state.requests.test.pending;
   const saving = state.requests.save.pending;
   const loadingModels = state.requests.models.pending;
   const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) =>
     dispatch({ type: "formFieldChanged", patch });
+  const formatRef = React.useRef(format);
+  formatRef.current = format;
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
@@ -442,6 +451,12 @@ function ProfileSheet({
 
   const profileId = profile ? Number(profile.id) : undefined;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening of a profile, with its stored values
+  React.useEffect(() => {
+    if (!open || profile?.format !== "claude-oauth") return;
+    void loadModels({ silent: true, format: "claude-oauth", apiKey: "", proxy: profile.proxy ?? "" });
+  }, [open, profile]);
+
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
   const filteredModels = React.useMemo(() => {
@@ -450,19 +465,25 @@ function ProfileSheet({
     return models.filter((m) => m.toLowerCase().includes(q));
   }, [models, modelQuery]);
 
-  async function loadModels() {
+  async function loadModels(opts: { silent?: boolean; format?: ProfileFormat; apiKey?: string; proxy?: string } = {}) {
     if (loadingModels) return;
+    const f = opts.format ?? format;
     dispatch({ type: "modelsLoadStarted" });
     try {
-      const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      const r = await api.fetchLLMModels(f, baseUrl, opts.apiKey ?? apiKey, opts.proxy ?? proxy, profileId);
+      if (formatRef.current !== f) return;
       if (r.ok && r.models && r.models.length > 0) {
-        dispatch({ type: "modelsLoaded", models: r.models });
-        toast.success(t("Loaded {count} models", { count: r.models.length }));
+        dispatch({ type: "modelsLoaded", models: r.models, info: r.model_info, open: !opts.silent });
+        if (!opts.silent) toast.success(t("Loaded {count} models", { count: r.models.length }));
       } else {
-        toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));
+        const error = t("Failed to load models: {error}", { error: r.error ?? t("no models returned") });
+        dispatch({ type: "modelsLoadFailed", error });
+        if (!opts.silent) toast.error(error);
       }
     } catch (e) {
-      toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
+      const error = t("Error loading models: {error}", { error: (e as Error).message });
+      dispatch({ type: "modelsLoadFailed", error });
+      if (!opts.silent) toast.error(error);
     } finally {
       dispatch({ type: "request/finished", key: "models" });
     }
@@ -583,10 +604,14 @@ function ProfileSheet({
     }
   }
 
+  const currentModelInfo = modelInfo[model.trim()];
+  const tokenHint = profile?.format === "claude-oauth" ? keyHint : "";
   let keyPlaceholder = "sk-…";
   let keyLabel = "API Key";
   let basePlaceholder = "https://api.openai.com/v1";
+  let modelPlaceholder = "claude-opus-4-8";
   if (format === "ollama") {
+    modelPlaceholder = "llama3.2";
     keyPlaceholder = t("optional — a local Ollama server runs keyless");
     keyLabel = t("API Key (optional for Ollama)");
     basePlaceholder = OLLAMA_DEFAULT_BASE_URL;
@@ -594,6 +619,8 @@ function ProfileSheet({
     keyLabel = "Bearer token";
     basePlaceholder = "https://gateway.example.com/bedrock";
     if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
+  } else if (format === "claude-oauth") {
+    modelPlaceholder = CLAUDE_OAUTH_DEFAULT_MODEL;
   } else if (keyHint) {
     keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   }
@@ -645,6 +672,19 @@ function ProfileSheet({
                   // remembered only for the placeholder and the hint below.
                   const preset = v === OPENAI_COMPATIBLE_PRESET;
                   setField({ compatPreset: preset, format: preset ? "openai" : (v as ProfileFormat) });
+                  if (isNew && v === "claude-oauth") {
+                    setField({
+                      model: model || CLAUDE_OAUTH_DEFAULT_MODEL,
+                      effort: effort === NONE ? CLAUDE_OAUTH_DEFAULT_EFFORT : effort,
+                    });
+                  }
+                  if ((v === "claude-oauth") !== (format === "claude-oauth")) {
+                    setField({ apiKey: "" });
+                  }
+                  if (v === "claude-oauth" && format !== "claude-oauth") {
+                    formatRef.current = "claude-oauth";
+                    void loadModels({ silent: true, format: "claude-oauth", apiKey: "" });
+                  }
                 }}
               >
                 <SelectTrigger>
@@ -657,6 +697,7 @@ function ProfileSheet({
                   <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
+                  <SelectItem value="claude-oauth">Claude OAuth</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -668,7 +709,7 @@ function ProfileSheet({
               <Input
                 id="p-model"
                 className="font-mono"
-                placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
+                placeholder={modelPlaceholder}
                 value={model}
                 onChange={(e) => setField({ model: e.target.value })}
               />
@@ -682,7 +723,7 @@ function ProfileSheet({
                     size="icon"
                     className="shrink-0"
                     disabled={loadingModels || format === "bedrock-gateway"}
-                    onClick={loadModels}
+                    onClick={() => void loadModels()}
                     title={t("Load available models from the API")}
                   >
                     {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
@@ -707,43 +748,96 @@ function ProfileSheet({
                           {t("No model matches “{query}”", { query: modelQuery.trim() })}
                         </p>
                       ) : (
-                        filteredModels.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                            onClick={() => dispatch({ type: "modelPicked", model: m })}
-                          >
-                            {m}
-                          </button>
-                        ))
+                        filteredModels.map((m) => {
+                          const info = modelInfo[m];
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                              onClick={() => dispatch({ type: "modelPicked", model: m })}
+                            >
+                              {info?.display_name ? (
+                                <span className="grid gap-0.5 font-sans">
+                                  <span className="flex items-baseline justify-between gap-2">
+                                    <span className="font-medium">{info.display_name}</span>
+                                    <code className="truncate font-mono text-muted-foreground">{m}</code>
+                                  </span>
+                                  {info.description && (
+                                    <span className="text-muted-foreground">{info.description}</span>
+                                  )}
+                                </span>
+                              ) : (
+                                m
+                              )}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   </PopoverContent>
                 )}
               </Popover>
             </div>
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-base-url">
-              {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
-            </Label>
-            <Input
-              id="p-base-url"
-              className="font-mono"
-              placeholder={basePlaceholder}
-              value={baseUrl}
-              onChange={(e) => setField({ baseUrl: e.target.value })}
-            />
-            {compatPreset && (
+            {format === "claude-oauth" && (
               <p className="text-muted-foreground text-xs">
-                End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
-                <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
-                trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
+                {currentModelInfo?.display_name
+                  ? [currentModelInfo.display_name, currentModelInfo.description].filter(Boolean).join(" · ")
+                  : t(
+                      "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.",
+                    )}
+                {modelsError && <span className="block text-destructive">{modelsError}</span>}
               </p>
             )}
           </div>
+
+          {format === "claude-oauth" ? (
+            <div className="grid gap-2">
+              <Label htmlFor="p-oauth-token">CLAUDE_CODE_OAUTH_TOKEN</Label>
+              <Input
+                id="p-oauth-token"
+                type="password"
+                className="font-mono"
+                placeholder={
+                  tokenHint ? t("Set ({hint}); leave empty to keep it", { hint: tokenHint }) : "sk-ant-oat01-…"
+                }
+                value={apiKey}
+                onChange={(e) => setField({ apiKey: e.target.value })}
+                // Same as the API key field: keep password managers from filling this site's password in here.
+                autoComplete="new-password"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+              />
+              <p className="text-muted-foreground text-xs">
+                {rich(
+                  t(
+                    "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; the profile runs only on this token, stored encrypted like an API key. No API key or base URL is used.",
+                  ),
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <Label htmlFor="p-base-url">
+                {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
+              </Label>
+              <Input
+                id="p-base-url"
+                className="font-mono"
+                placeholder={basePlaceholder}
+                value={baseUrl}
+                onChange={(e) => setField({ baseUrl: e.target.value })}
+              />
+              {compatPreset && (
+                <p className="text-muted-foreground text-xs">
+                  End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
+                  <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
+                  trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
+                </p>
+              )}
+            </div>
+          )}
 
           {format === "bedrock-gateway" && (
             <div className="grid gap-2">
@@ -789,79 +883,83 @@ function ProfileSheet({
             </p>
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-session-header-mode">{t("Session routing header")}</Label>
-            <Select
-              value={sessionHeaderMode}
-              onValueChange={(v) => setField({ sessionHeaderMode: v as typeof sessionHeaderMode })}
-            >
-              <SelectTrigger id="p-session-header-mode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t("Automatic")}</SelectItem>
-                <SelectItem value="custom">{t("Custom")}</SelectItem>
-                <SelectItem value="off">{t("Off")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-muted-foreground text-xs">
-              {t(
-                "Automatic uses verified defaults for the endpoint and API format. Unknown endpoints send no routing header.",
-              )}
-            </p>
-            {sessionHeaderMode === "custom" && (
-              <Input
-                id="p-session-header"
-                className="font-mono"
-                placeholder={t("e.g. x-session-id")}
-                value={sessionHeaderKey}
-                onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
-              />
-            )}
-          </div>
+          {format !== "claude-oauth" && (
+            <>
+              <div className="grid gap-2">
+                <Label htmlFor="p-session-header-mode">{t("Session routing header")}</Label>
+                <Select
+                  value={sessionHeaderMode}
+                  onValueChange={(v) => setField({ sessionHeaderMode: v as typeof sessionHeaderMode })}
+                >
+                  <SelectTrigger id="p-session-header-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">{t("Automatic")}</SelectItem>
+                    <SelectItem value="custom">{t("Custom")}</SelectItem>
+                    <SelectItem value="off">{t("Off")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "Automatic uses verified defaults for the endpoint and API format. Unknown endpoints send no routing header.",
+                  )}
+                </p>
+                {sessionHeaderMode === "custom" && (
+                  <Input
+                    id="p-session-header"
+                    className="font-mono"
+                    placeholder={t("e.g. x-session-id")}
+                    value={sessionHeaderKey}
+                    onChange={(e) => setField({ sessionHeaderKey: e.target.value })}
+                  />
+                )}
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-session-recovery-mode">{t("Expired session recovery")}</Label>
-            <Select
-              value={sessionRecoveryMode}
-              onValueChange={(v) => setField({ sessionRecoveryMode: v as typeof sessionRecoveryMode })}
-            >
-              <SelectTrigger id="p-session-recovery-mode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t("Automatic")}</SelectItem>
-                <SelectItem value="off">{t("Off")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-muted-foreground text-xs">
-              {t("Known expired bindings can recover once per call. Your conversation stays the same.")}
-            </p>
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="p-session-recovery-mode">{t("Expired session recovery")}</Label>
+                <Select
+                  value={sessionRecoveryMode}
+                  onValueChange={(v) => setField({ sessionRecoveryMode: v as typeof sessionRecoveryMode })}
+                >
+                  <SelectTrigger id="p-session-recovery-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">{t("Automatic")}</SelectItem>
+                    <SelectItem value="off">{t("Off")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  {t("Known expired bindings can recover once per call. Your conversation stays the same.")}
+                </p>
+              </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-prompt-cache-key-mode">{t("Prompt cache key")}</Label>
-            <Select
-              value={promptCacheKeyMode}
-              onValueChange={(v) => setField({ promptCacheKeyMode: v as typeof promptCacheKeyMode })}
-            >
-              <SelectTrigger id="p-prompt-cache-key-mode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="auto">{t("Automatic")}</SelectItem>
-                <SelectItem value="session" disabled={format === "anthropic" || format === "bedrock-gateway"}>
-                  {t("Use session key")}
-                </SelectItem>
-                <SelectItem value="off">{t("Off")}</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-muted-foreground text-xs">
-              {t(
-                "Automatic sends a stable key only for verified endpoints. Use session key for a compatible Chat or Responses gateway. Off disables this field, not the provider cache.",
-              )}
-            </p>
-          </div>
+              <div className="grid gap-2">
+                <Label htmlFor="p-prompt-cache-key-mode">{t("Prompt cache key")}</Label>
+                <Select
+                  value={promptCacheKeyMode}
+                  onValueChange={(v) => setField({ promptCacheKeyMode: v as typeof promptCacheKeyMode })}
+                >
+                  <SelectTrigger id="p-prompt-cache-key-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">{t("Automatic")}</SelectItem>
+                    <SelectItem value="session" disabled={format === "anthropic" || format === "bedrock-gateway"}>
+                      {t("Use session key")}
+                    </SelectItem>
+                    <SelectItem value="off">{t("Off")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "Automatic sends a stable key only for verified endpoints. Use session key for a compatible Chat or Responses gateway. Off disables this field, not the provider cache.",
+                  )}
+                </p>
+              </div>
+            </>
+          )}
 
           <div className="grid gap-2">
             <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
@@ -881,35 +979,39 @@ function ProfileSheet({
             </p>
           </div>
 
-          <CachePolicyPreview
-            enabled={open}
-            input={{
-              provider: format,
-              base_url: baseUrl,
-              session_header_key: sessionHeaderKey,
-              session_header_mode: sessionHeaderMode,
-              session_recovery_mode: sessionRecoveryMode,
-              prompt_cache_key_mode: promptCacheKeyMode,
-            }}
-          />
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-api-key">{keyLabel}</Label>
-            <Input
-              id="p-api-key"
-              type="password"
-              placeholder={keyPlaceholder}
-              value={apiKey}
-              onChange={(e) => setField({ apiKey: e.target.value })}
-              // A masked field with no autocomplete hint looks like this site's
-              // login password: password managers fill it and Save persists the
-              // wrong secret over the stored key. new-password keeps them out.
-              autoComplete="new-password"
-              spellCheck={false}
-              data-1p-ignore="true"
-              data-lpignore="true"
+          {format !== "claude-oauth" && (
+            <CachePolicyPreview
+              enabled={open}
+              input={{
+                provider: format,
+                base_url: baseUrl,
+                session_header_key: sessionHeaderKey,
+                session_header_mode: sessionHeaderMode,
+                session_recovery_mode: sessionRecoveryMode,
+                prompt_cache_key_mode: promptCacheKeyMode,
+              }}
             />
-          </div>
+          )}
+
+          {format !== "claude-oauth" && (
+            <div className="grid gap-2">
+              <Label htmlFor="p-api-key">{keyLabel}</Label>
+              <Input
+                id="p-api-key"
+                type="password"
+                placeholder={keyPlaceholder}
+                value={apiKey}
+                onChange={(e) => setField({ apiKey: e.target.value })}
+                // A masked field with no autocomplete hint looks like this site's
+                // login password: password managers fill it and Save persists the
+                // wrong secret over the stored key. new-password keeps them out.
+                autoComplete="new-password"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+              />
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
