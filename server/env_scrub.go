@@ -10,6 +10,9 @@ import "os"
 // can carry credentials in their userinfo (http://user:pass@proxy:3128). The archive
 // store also captures ARTEX_ARCHIVE_S3_* credentials during New, before the scrub,
 // so the client can use them without passing them to agent child processes.
+// CLAUDE_CODE_OAUTH_TOKEN, the Claude subscription login of the claude-oauth
+// format, is captured by agent.CaptureClaudeOAuthToken right before the scrub and
+// handed only to the sidecar's environment when it is started.
 //
 // Without that override the AWS SDK's default chain reads the AWS_* names below
 // while the store is built (LoadDefaultConfig) and keeps what it needs: the static
@@ -20,7 +23,7 @@ import "os"
 var secretEnv = []string{
 	"ARTEX_PG_DSN", "ARTEX_PG_PASSWORD", "ARTEX_SECRET_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
 	"ARTEX_LLM_API_KEY", "ARTEX_LLM_CUSTOM_HEADERS",
-	"ARTEX_LLM_PROXY", "ARTEX_LLM_BASE_URL",
+	"ARTEX_LLM_PROXY", "ARTEX_LLM_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
 	"ARTEX_ARCHIVE_S3_ACCESS_KEY_ID", "ARTEX_ARCHIVE_S3_SECRET_ACCESS_KEY", "ARTEX_ARCHIVE_S3_SESSION_TOKEN",
 	"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
 	"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",

@@ -247,6 +247,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if !s.taskRuntimeAvailable(t, "planner", "worker") {
 			return nil, nil
 		}
+		// Waiting for a Claude subscription window to reset (task_llm_wait.go):
+		// no planning round and no claim until the wait ends.
+		if t.llmWaiting() {
+			return nil, nil
+		}
 		b := s.agentsForTask(t)
 		return b.pl, b.wk
 	})
@@ -357,6 +362,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// restoring runtimes resumes workers that run shells, and MCP discovery starts
 	// stdio servers.
 	if s.scrubSecrets {
+		// The claude-oauth sidecar starts later, on the first call of such a
+		// profile: keep its login for it before the scrub takes it away.
+		agent.CaptureClaudeOAuthToken()
 		ScrubSecretEnv()
 	}
 	// Fill the tool cache for any enabled MCP that has none yet (notably the
@@ -398,6 +406,9 @@ func (s *Server) restoreTaskRuntimes() {
 			s.engine.startDeadlineCoordinator(s.ctx, t)
 		}
 	}
+	// Subscription waits come back before any loop runs, so a waiting task
+	// stays parked and the subscription is held across the restart.
+	s.restoreTaskLLMWaits()
 	// Restore every task that had already been admitted before shutdown. Starting
 	// only the active UI task left other non-queued tasks counted as concurrency
 	// occupants without live loops, which could permanently block the persistent
@@ -405,6 +416,9 @@ func (s *Server) restoreTaskRuntimes() {
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
 		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+			if s.deferredBootstrap(t) {
+				continue // its goal decomposition runs when the wait ends (endTaskLLMWait)
+			}
 			s.engine.Run(s.ctx, t)
 		}
 	}
@@ -1360,6 +1374,9 @@ func (s *Server) resolvedTaskStatus(t *Task) string {
 		// LLM readiness is an execution dependency, not lifecycle state. Keeping
 		// an exhausted task running lets the user edit/reset its chain directly.
 		return "running"
+	case t.llmWaiting() && s.engine.Started(t.ID):
+		// Same for a task waiting on its Claude subscription window.
+		return "running"
 	case s.engine.ReadyFor(t) && s.engine.Started(t.ID):
 		return "running"
 	default:
@@ -1770,6 +1787,10 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// see TestConnection). Endpoints like opencode zen that mandate x-opencode-session return
 	// 400 without it, so the test path must send it too — otherwise "chat works, test 400s".
 	key, opts, affinityErr := resolveAffinityInput(affinityInput{req.SessionHeaderKey, req.SessionHeaderMode, req.SessionRecoveryMode, req.PromptCacheKeyMode}, stored)
+	if cfg.Format == agent.FormatClaudeOAuth {
+		key, opts = claudeOAuthAffinity()
+		affinityErr = nil
+	}
 	if affinityErr != nil {
 		writeErr(w, 400, affinityErr.Error())
 		return
@@ -2071,6 +2092,10 @@ func (s *Server) updateTaskLLMProfiles(w http.ResponseWriter, r *http.Request) {
 	if req.ActiveLLMProfileID != nil {
 		active = *req.ActiveLLMProfileID
 	}
+	// Saving the task's LLM settings is also the operator's manual resume: it
+	// ends a Claude subscription wait before the reset, as it resets an
+	// exhausted chain.
+	s.endTaskLLMWait(t, "resumed by the operator", true)
 	reopened, err := s.m.ReplaceTaskLLMProfiles(t.ID, req.LLMProfileIDs, active, req.LLMRotate)
 	if err != nil {
 		writeErr(w, 400, err.Error())

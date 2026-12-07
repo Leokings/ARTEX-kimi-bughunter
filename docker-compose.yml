@@ -66,6 +66,10 @@ services:
       ARTEX_PG_SSLMODE: disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # claude-oauth profiles: long-lived subscription token from `claude setup-token`.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Dashboard usage panel: where the volume below puts the host's Claude CLI login.
+      ARTEX_CLAUDE_LOGIN_FILE: /run/artex/claude-login.json
       ARTEX_LLM_PROVIDER: ${ARTEX_LLM_PROVIDER:-}
       ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
       ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
@@ -100,6 +104,10 @@ services:
       # Bind the runtime data directory (traffic index, task files, transcripts, etc.) to data/ in the project root,
       # so it is easy to inspect/back up on the host and survives container rebuilds.
       - ./data:/app/data
+      # Optional, for the dashboard's Claude usage panel: the host's Claude CLI login
+      # (~/.claude/.credentials.json), read-only. A setup-token cannot read usage.
+      # Unset = /dev/null = the panel falls back to CLAUDE_CODE_OAUTH_TOKEN.
+      - ${ARTEX_CLAUDE_LOGIN_FILE:-/dev/null}:/run/artex/claude-login.json:ro
       # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which the file manager browses.
       # Persisting it keeps users signed in across container rebuilds.
       - ./keys:/app/keys

@@ -60,12 +60,16 @@ type TaskDTO struct {
 	LLMRotate          bool               `json:"llm_rotate"`
 	LLMFailoverState   string             `json:"llm_failover_state"`
 	LLMFailoverReason  string             `json:"llm_failover_reason,omitempty"`
-	SourceTaskIDs      []string           `json:"source_task_ids"`
-	ArchiveBlockedBy   string             `json:"archive_blocked_by_task_id,omitempty"`
-	CompanyIDs         []int64            `json:"company_ids"`
-	CoverageEnabled    bool               `json:"coverage_enabled"` // asset coverage feature switch (fixed at creation)
-	PlanQuietMode      bool               `json:"plan_quiet_mode"`  // planner quiet-mode switch (#86), editable mid-run
-	TargetGate         bool               `json:"target_gate"`      // approval gate for asset targets, opt-in, editable mid-run
+	// Set while the task waits for a Claude subscription window to reset
+	// (RFC3339; absent when not waiting), with the refusal that started it.
+	LLMWaitUntil     string   `json:"llm_wait_until,omitempty"`
+	LLMWaitReason    string   `json:"llm_wait_reason,omitempty"`
+	SourceTaskIDs    []string `json:"source_task_ids"`
+	ArchiveBlockedBy string   `json:"archive_blocked_by_task_id,omitempty"`
+	CompanyIDs       []int64  `json:"company_ids"`
+	CoverageEnabled  bool     `json:"coverage_enabled"` // asset coverage feature switch (fixed at creation)
+	PlanQuietMode    bool     `json:"plan_quiet_mode"`  // planner quiet-mode switch (#86), editable mid-run
+	TargetGate       bool     `json:"target_gate"`      // approval gate for asset targets, opt-in, editable mid-run
 	// Planner recovery state; task detail only, absent without a planner_progress row.
 	Planning *PlanningDTO `json:"planning,omitempty"`
 }
@@ -168,6 +172,8 @@ func taskDTO(t *Task, status string) TaskDTO {
 		LLMRotate:          llmState.Rotate,
 		LLMFailoverState:   llmState.FailoverState,
 		LLMFailoverReason:  llmState.FailoverReason,
+		LLMWaitUntil:       timeRFCOrEmpty(llmState.WaitUntil),
+		LLMWaitReason:      llmState.WaitReason,
 		SourceTaskIDs:      sourceIDs,
 		CompanyIDs:         lifecycle.CompanyIDs,
 		CoverageEnabled:    t.CoverageEnabled,

@@ -2173,6 +2173,10 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	key, opts, affinityErr := resolveAffinityInput(affinityInput{body.SessionHeaderKey, body.SessionHeaderMode, body.SessionRecoveryMode, body.PromptCacheKeyMode}, stored)
+	if p.Format == "claude-oauth" {
+		key, opts = claudeOAuthAffinity()
+		affinityErr = nil
+	}
 	if affinityErr != nil {
 		writeErr(w, 400, affinityErr.Error())
 		return
@@ -2210,7 +2214,7 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 					writeErr(w, 400, "enter the bearer token when changing the Bedrock gateway endpoint or proxy")
 					return
 				}
-				if stored.APIKey != "" {
+				if stored.APIKey != "" && p.Format != "claude-oauth" {
 					writeErr(w, 400, "enter the API key when changing the provider, base URL or proxy; the saved key is only sent over the route it was saved for")
 					return
 				}
@@ -2289,6 +2293,14 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if _, err := validate.NewProvider(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	if p.Format == "claude-oauth" {
+		// Runs on the subscription login: there is no key or endpoint to keep.
+		p.APIKey, p.BaseURL = "", ""
+		if _, err := agent.ConfigFrom(p.Format, p.Model, "", "", p.Proxy).NewProvider(); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
@@ -2885,6 +2897,13 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Provider) == "bedrock-gateway" {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "enter the Bedrock model ID manually; this gateway has no model-list endpoint"})
+		return
+	}
+	if strings.TrimSpace(req.Provider) == "claude-oauth" {
+		// The subscription has no model-list endpoint: the default model (Opus
+		// 5.5, also used when the field is empty), then the Claude CLI's aliases
+		// for the current models of each tier. Any full model ID works too.
+		writeJSON(w, 200, map[string]any{"ok": true, "models": []string{"claude-opus-5-5", "claude-mythos-5-2", "claude-opus-5", "opus", "sonnet", "haiku"}})
 		return
 	}
 	var storedProfile *db.LLMProfile
