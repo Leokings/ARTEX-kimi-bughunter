@@ -157,6 +157,8 @@ const (
 const FormatOllama llm.Format = "ollama"
 const FormatBedrockGateway llm.Format = "bedrock-gateway"
 
+const FormatClaudeOAuth llm.Format = "claude-oauth"
+
 // DefaultOllamaBaseURL is the base of Ollama's OpenAI-compatible endpoint the
 // provider appends /chat/completions to. Must never end up empty: with an
 // empty BaseURL, the SDK would fall back to OpenAI's public endpoint.
@@ -186,8 +188,8 @@ func normalizeOllamaBaseURL(raw string) string {
 }
 
 // NeedsAPIKey reports whether this provider format requires an API key to be
-// usable. Ollama (local server) is keyless; every cloud format needs one.
-func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama }
+// usable. Ollama (local server) is keyless and claude-oauth checks its own token; every other cloud format needs one.
+func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama && c.Format != FormatClaudeOAuth }
 
 // CompactionWindow returns the model context window in TOKENS for compaction
 // thresholds, resolved from the user-configured size (ContextWindowK). 0/unset →
@@ -300,6 +302,9 @@ func FromEnv() (Config, bool) {
 		if c.BaseURL == "" || c.Model == "" {
 			return Config{}, false
 		}
+	case "claude-oauth":
+		// Runs only on the token saved in a profile.
+		return Config{}, false
 	default:
 		c.Format = llm.FormatAnthropic
 		c.APIKey = anthKey
@@ -355,6 +360,12 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		c.Format = FormatBedrockGateway
 		// No public-provider defaults: an absent URL, model or token fails closed.
 		c.BaseURL = strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(c.BaseURL, "/invoke-with-response-stream"), "/invoke"), "/")
+	case "claude-oauth":
+		c.Format = FormatClaudeOAuth
+		c.BaseURL = ""
+		if c.Model == "" {
+			c.Model = defaultClaudeOAuthModel
+		}
 	default:
 		c.Format = llm.FormatAnthropic
 		// provider appends "/v1/messages".
@@ -388,6 +399,8 @@ func (c Config) Provider() string {
 		return "ollama"
 	case FormatBedrockGateway:
 		return "bedrock-gateway"
+	case FormatClaudeOAuth:
+		return "claude-oauth"
 	}
 	return "anthropic"
 }
@@ -414,6 +427,9 @@ func sameOriginRedirect(req *http.Request, via []*http.Request) error {
 // limiter lives on the single provider instance — so planner + all workers +
 // main agent (which share this provider) are bounded by one shared rate limit.
 func (c Config) NewProvider() (llm.Provider, error) {
+	if c.Format == FormatClaudeOAuth {
+		return newClaudeOAuthProvider(c)
+	}
 	sessionHeader := c.SessionHeaderKey
 	if c.Options != (llmpolicy.Options{}) {
 		sessionHeader = "" // Affinity owns the header only after explicit opt-in.

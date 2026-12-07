@@ -1671,7 +1671,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		log.Printf("[worker %s] intent %d ran out of time (exhausted), wrote back %s after settling", name, intent.ID, wrote)
 	}
 	var stateErr error
-	if state == "blocked" && isTaskLLMChainExhausted(err) {
+	if state == "blocked" && isTaskLLMQuotaBlocked(err) {
 		stateErr = t.Store.SettleIntentClaimBlocked(intent.ID, token, db.IntentBlockedLLMQuota)
 	} else {
 		stateErr = t.Store.SettleIntentClaim(intent.ID, token, state)

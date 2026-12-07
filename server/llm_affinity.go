@@ -40,3 +40,7 @@ func resolveAffinityInput(in affinityInput, stored *db.LLMProfile) (string, llmp
 	opts, err := opts.Normalize(key)
 	return key, opts, err
 }
+
+func claudeOAuthAffinity() (string, llmpolicy.Options) {
+	return "", llmpolicy.Options{SessionHeaderMode: llmpolicy.Off, SessionRecoveryMode: llmpolicy.Off, PromptCacheKeyMode: llmpolicy.Off}
+}

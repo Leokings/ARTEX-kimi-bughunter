@@ -222,6 +222,11 @@ func statusOf(err error) int {
 	return code
 }
 
+func Pinned(err error) bool {
+	var p interface{ PinnedToProfile() bool }
+	return err != nil && errors.As(err, &p) && p.PinnedToProfile()
+}
+
 // shouldFailover reports whether err justifies trying the next profile.
 //
 // Never fails over on context cancellation — that's the user stopping a task or a
@@ -235,6 +240,9 @@ func shouldFailover(ctx context.Context, err error) bool {
 		return false
 	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if Pinned(err) {
 		return false
 	}
 	switch code := statusOf(err); {

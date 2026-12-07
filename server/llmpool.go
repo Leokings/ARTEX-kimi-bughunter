@@ -290,6 +290,10 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 			return nil
 		}
 	}
+	// Nothing follows a subscription profile: its work never moves to a per-token one.
+	if head.Format == string(agent.FormatClaudeOAuth) {
+		return nil
+	}
 	members := []*llmpool.Member{{
 		ID: head.ID, Name: head.Name, Model: head.Model, Format: head.Format,
 		Priority: head.Priority, Active: head.IsDefault, Rank: llmpool.RankActive,
@@ -307,6 +311,9 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 		}
 		if m := s.poolMember(p, rank); m != nil {
 			members = append(members, m)
+			if p.Format == string(agent.FormatClaudeOAuth) {
+				break
+			}
 		}
 	}
 	if len(members) < 2 {

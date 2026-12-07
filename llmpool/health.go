@@ -188,6 +188,9 @@ func (r *Registry) RecordCall(ctx context.Context, id int64, stream, committed b
 		r.Pass(id)
 		return false, ""
 	}
+	if Pinned(err) {
+		return false, ""
+	}
 	if !shouldFailover(ctx, err) {
 		if !stream {
 			r.Pass(id)

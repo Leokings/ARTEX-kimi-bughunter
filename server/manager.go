@@ -79,6 +79,9 @@ type Task struct {
 	notify               chan struct{}
 	lifecycleMu          sync.RWMutex
 	llmMu                sync.RWMutex
+	llmWaitUntil         time.Time
+	llmWaitReason        string
+	llmWaitCred          string
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
 	targetGate  atomic.Bool
@@ -179,6 +182,8 @@ type taskLLMState struct {
 	ChainRevision  int64
 	FailoverState  string
 	FailoverReason string
+	WaitUntil      time.Time
+	WaitReason     string
 }
 
 func cloneInt64Ptr(value *int64) *int64 {
@@ -200,6 +205,8 @@ func (t *Task) llmStateSnapshot() taskLLMState {
 		ChainRevision:  t.LLMChainRevision,
 		FailoverState:  t.LLMFailoverState,
 		FailoverReason: t.LLMFailoverReason,
+		WaitUntil:      t.llmWaitUntil,
+		WaitReason:     t.llmWaitReason,
 	}
 }
 

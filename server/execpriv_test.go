@@ -89,6 +89,7 @@ func TestSealedEnvRoundTripKeepsEmptyAndMultiline(t *testing.T) {
 		"ARTEX_SECRET_KEY=",
 		"ANTHROPIC_API_KEY=sk-ant-test",
 		"OPENAI_API_KEY==leading-equals",
+		"CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test",
 	}
 	out, err := decodeSealedEnv(encodeSealedEnv(in))
 	if err != nil {
@@ -109,7 +110,7 @@ func TestSealedEnvRejectsForeignNames(t *testing.T) {
 }
 
 func TestWithoutSecretEnvDropsOnlySecrets(t *testing.T) {
-	env := []string{"PATH=/bin", "ARTEX_PG_DSN=x", "HOME=/root", "OPENAI_API_KEY=", "ARTEX_SECRET_KEY=y"}
+	env := []string{"PATH=/bin", "ARTEX_PG_DSN=x", "HOME=/root", "OPENAI_API_KEY=", "ARTEX_SECRET_KEY=y", "CLAUDE_CODE_OAUTH_TOKEN=z"}
 	got := withoutSecretEnv(env)
 	want := []string{"PATH=/bin", "HOME=/root"}
 	if !reflect.DeepEqual(got, want) {

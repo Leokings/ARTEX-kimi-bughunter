@@ -141,6 +141,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		if errors.Is(err, ErrTaskBudgetExhausted) || (budgetRound.Meter != nil && budgetRound.Meter.Exhausted()) {
 			return false, reason, err
 		}
+		if _, held := ClaudeQuotaFrom(err); held {
+			return false, reason, err
+		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
 			break

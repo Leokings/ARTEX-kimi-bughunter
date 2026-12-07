@@ -60,6 +60,8 @@ type TaskDTO struct {
 	LLMRotate          bool               `json:"llm_rotate"`
 	LLMFailoverState   string             `json:"llm_failover_state"`
 	LLMFailoverReason  string             `json:"llm_failover_reason,omitempty"`
+	LLMWaitUntil       string             `json:"llm_wait_until,omitempty"`
+	LLMWaitReason      string             `json:"llm_wait_reason,omitempty"`
 	SourceTaskIDs      []string           `json:"source_task_ids"`
 	ArchiveBlockedBy   string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs         []int64            `json:"company_ids"`
@@ -168,6 +170,8 @@ func taskDTO(t *Task, status string) TaskDTO {
 		LLMRotate:          llmState.Rotate,
 		LLMFailoverState:   llmState.FailoverState,
 		LLMFailoverReason:  llmState.FailoverReason,
+		LLMWaitUntil:       timeRFCOrEmpty(llmState.WaitUntil),
+		LLMWaitReason:      llmState.WaitReason,
 		SourceTaskIDs:      sourceIDs,
 		CompanyIDs:         lifecycle.CompanyIDs,
 		CoverageEnabled:    t.CoverageEnabled,

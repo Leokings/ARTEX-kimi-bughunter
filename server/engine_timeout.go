@@ -202,7 +202,7 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 		}
 		// User pause only (lifecycle flag): Engine.IsPaused also covers the
 		// queue-admission and delete barriers, which do not freeze the budget.
-		if t.lifecycleSnapshot().Paused {
+		if t.lifecycleSnapshot().Paused || t.llmWaiting() {
 			if sleepCtx(ctx, deadlinePollInterval) {
 				return
 			}
