@@ -12,8 +12,8 @@
 |---|---|
 | `agent/provider.go` | 格式常量；`NeedsAPIKey()` 对它返回 false；`FromEnv` / `ConfigFrom` 支持 `claude-oauth`（清空 base URL，key 是 profile 的 setup-token，默认模型 `opus`）；`NewProvider` 分流到 bridge |
 | `db/schema.sql`、`db/migrations_fork/0001_…sql` | `llm_profiles.format` 的 CHECK 约束加上新值 |
-| `db/config.go` | `PoolProfiles` 把它当成和 ollama 一样的无 key 可用 profile；`SaveProfile` 把 setup-token 当 key 加密保存（留空保留原值，`ClearAPIKey` 删除），清掉 base URL，从别的格式改过来时清掉遗留的 key |
-| `server/server_mgmt.go` | 保存 profile 时校验并清字段；切到该格式不再要求重新输入 key；模型列表接口用 token 走 profile 代理请求 Anthropic Models API（`GET /v1/models`），失败或为空时退回 sidecar 的 `models` 命令（Claude Code 的 /model 列表），401 原样报错 |
+| `db/config.go` | `PoolProfiles` 不因为没 key 把它排除（没 token 的调用自己报 401）；`SaveProfile` 把 setup-token 当 key 加密保存（留空保留原值），清掉 base URL，从别的格式改过来时清掉遗留的 key |
+| `server/server_mgmt.go` | 保存 profile 时校验并清字段；切到该格式不再要求重新输入 key；模型列表接口用 token 走 profile 代理请求 Anthropic Models API（`GET /v1/models`），失败或为空时退回 sidecar 的 `models` 命令（Claude Code 的 /model 列表）；没 token 或 401 时报 `no usable Claude token (401): …` |
 | `server/task_llm.go`、`engine.go`、`task_llm_wait.go`、`llmpool.go`、`goals.go`、`server.go`、`scheduler.go`、`engine_timeout.go`；`llmpool/`；`agent/planner_progress.go`；`db/task_llm_wait.go`、`schema.sql`、`migrations_fork/0002_…sql` | 订阅额度挂起与断点等待（设计文档第 8 节） |
 | `server/task_resolution.go` | 任务解析 profile 时不因为没 key 判它不可用 |
 | `agent/claude_bridge_refusal.go`（新）、`claude_bridge.go`、`claude_bridge_process.go`；sidecar `src/session.ts`、`errors.ts`、`env.ts`、`protocol.ts`、`PROTOCOL.md` | safeguard 拦截后换到 refusal fallback 模型（设计文档第 7.1 节），协议升到 v3。server 侧没改代码：任务路由和 worker 的 model_error 重跑本来就会重试这种错误，只加了一个测试（`server/task_llm_wait_test.go`） |
