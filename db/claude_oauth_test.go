@@ -50,7 +50,7 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 		found = found || m.ID == id
 	}
 	if !found {
-		t.Fatal("a claude-oauth profile without a token must be a failover candidate")
+		t.Fatal("a claude-oauth profile without a token stays a pool member (its calls fail with a 401)")
 	}
 
 	const token = "sk-ant-oat01-DB-PROFILE-TESTONLY"
@@ -70,17 +70,11 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 	if load().APIKey != token {
 		t.Fatal("a blank key must keep the token")
 	}
-	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", Model: "opus", APIKey: token + "2", ClearAPIKey: true, Streaming: true}); err != nil {
+	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", Model: "opus", APIKey: token + "2", Streaming: true}); err != nil {
 		t.Fatal(err)
 	}
 	if load().APIKey != token+"2" {
-		t.Fatal("a new token wins over ClearAPIKey")
-	}
-	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", Model: "opus", ClearAPIKey: true, Streaming: true}); err != nil {
-		t.Fatal(err)
-	}
-	if load().APIKey != "" || hint() != "" {
-		t.Fatal("ClearAPIKey must remove the token and its hint")
+		t.Fatal("a new token must replace the saved one")
 	}
 	other := fmt.Sprintf("t-claude-oauth-other-%d", time.Now().UnixNano())
 	oid, err := d.SaveProfile(&LLMProfile{Name: other, Format: "anthropic", Model: "claude-test", APIKey: "synthetic-anthropic-key", Streaming: true})
@@ -88,11 +82,11 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer deleteTestProfile(t, d, oid)
-	if _, err := d.SaveProfile(&LLMProfile{ID: oid, Name: other, Format: "anthropic", Model: "claude-test", ClearAPIKey: true, Streaming: true}); err != nil {
+	if _, err := d.SaveProfile(&LLMProfile{ID: oid, Name: other, Format: "claude-oauth", Model: "opus", Streaming: true}); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := d.ProfileByID(oid); p == nil || p.APIKey != "synthetic-anthropic-key" {
-		t.Fatal("ClearAPIKey must not touch another format's key")
+	if p, _ := d.ProfileByID(oid); p == nil || p.APIKey != "" {
+		t.Fatal("switching to claude-oauth must drop the previous format's key")
 	}
 }
 

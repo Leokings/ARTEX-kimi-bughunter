@@ -46,7 +46,7 @@ const STRIP_EXACT = new Set([
   "no_proxy",
 ]);
 
-/** Variables a parent Claude Code session exports to its children (see spike/src/common.ts). */
+/** Variables a parent Claude Code session exports to its children. */
 const PARENT_SESSION_MARKERS =
   /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|REMOTE_SESSION_ID|SESSION_ATTENDED|CHILD_[A-Z_]+|MESSAGING_[A-Z_]+|EXECPATH|STARTER_[A-Z_]+))$/;
 

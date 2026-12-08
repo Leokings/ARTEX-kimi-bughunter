@@ -1298,7 +1298,6 @@ export const api = {
     base_url?: string;
     proxy?: string;
     api_key?: string; // blank on update keeps the existing key
-    clear_api_key?: boolean; // claude-oauth: remove the saved token (ignored when api_key is set)
     rate_per_second?: number;
     rate_per_minute?: number;
     context_window_k?: number;

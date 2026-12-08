@@ -1,5 +1,0 @@
-node_modules/
-dist/
-*.log
-# captured runs (local paths, account connectors, session ids): keep them local
-samples/

@@ -129,7 +129,7 @@ sidecar 把 CLI 的各种失败归成十几种 `kind`，Go 侧再翻成 ARTEX �
 
 - **谁来换。** 宿主换，不让 CLI 换。SDK 0.3.337 打包的 CLI 对 refusal 有两种自己的反应，都会在宿主没要求的情况下多跑一轮，和第 5 节"活着的会话里不出现宿主没要求的回合"冲突：一是 refusal fallback（换个模型重试一次并把会话模型换掉，发 `model_refusal_fallback`），默认开着；二是主线程上用同一个模型带一句提示再试一次（refusal retry）。sidecar 给 CLI 设 `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1`（fallback 的总开关）和 `CLAUDE_CODE_DISABLE_REFUSAL_RETRY=1`，再通过 SDK 的 `settings` 选项把 `switchModelsOnFlag` 设成 false 作为第二道；万一还是收到 `model_refusal_fallback`，按失步处理。宿主看到 refusal 后自己重建会话。
 - **怎么识别。** 通常是 sidecar 在 `message_delta` 里看到 `stop_reason: "refusal"`：这条 `message_delta` 和随后的 `message_stop` 都不转发，这一轮不发 `turn_done`，改发 `turn_error`，`kind` 为 `refusal`，没有 HTTP 状态，带上 `stop_details` 里的类别（`cyber` 等，有就带；`explanation` 是不稳定的说明文字，只进日志），然后关会话。CLI 的 `model_refusal_no_fallback` 通知和带 refusal 的错误帧说的是同一件事，只在 `message_delta` 缺席时才用得上：谁先到算谁，第一个就关了会话，后面的读不到，不会重复上报；没有打开的宿主回合时收到的按失步处理。被拒的回复不再以 `turn_done` 结束，协议因此升到 v3（第 6 节）。Go 侧得到的错误和其它错误一样带 `PinnedToProfile()`。
-- **换成什么。** `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK`，默认 `claude-opus-5`（Opus 5，不是 profile 默认的 `opus`，即最新的 Opus）；设成 `off` 关掉这个功能。effort、thinking、工具集、system prompt 都照 profile 原样。会话当前的模型已经是这个目标时不换，refusal 照旧作为错误上抛，不循环。
+- **换成什么。** 固定换成 `claude-opus-5`（Opus 5，不是 profile 默认的 `opus`，即最新的 Opus），没有开关。effort、thinking、工具集、system prompt 都照 profile 原样。会话当前的模型已经是这个目标时不换，refusal 照旧作为错误上抛，不循环。
 - **接着干的方式。** 就是第 3 节的重建：模型变了，开新会话，把宿主手里的历史当文字记录重放，被拒的那一轮不在历史里（norma 在流出错时不记录这一轮）。还没有内容到达调用方时就地重建重试，调用方无感。这里不把这条回复的 `message_start` 算作内容：refusal 要到 `message_delta` 才知道，那时 `message_start` 总是已经吐出去了；它只带用量，同一次调用里多一个 `message_start` 只是多加一份用量（任务路由对缓存住的 `message_start` 也是这么看的）。如果按"任何事件"算，就地重试实际上永远用不上。本地故障的就地重试仍按"任何事件"算。两种就地重试各有一次预算，互不占用：换模型不该用掉 fallback 模型上 sidecar 出问题时的那次重试，之前的本地重试也不该挡住换模型；第二次 refusal 时已经在 fallback 模型上，直接上抛，所以一次调用最多尝试三次。已经有内容到达调用方（refusal 常常出现在流的中途）就把错误上抛。错误文字不带 HTTP 状态，上层按瞬时故障处理：任务路由在还没提交输出时做同 provider 重试，已提交时原样上抛，再由 worker 的 model_error 重跑重发。两者都有界，重发时已经落在新模型上。
 - **粘性。** 换过之后，这个 norma session id 记住"已降到 fallback"，同一个 key 的后续调用（没有工具的也一样）一直用 fallback 模型，直到这个 key 的会话被空闲回收；被会话上限挤掉不算，key 回来时仍用 fallback 模型。否则下一次调用按 profile 的模型算选项摘要，又会重建回原模型再撞一次。没有 session id 的调用只在本次调用里就地换，没法就地重试时就不换。粘性只在内存里，进程重启后从 profile 的模型重新开始。
 - **额度。** fallback 模型用的是同一个订阅，Opus 有自己的周窗口（`seven_day_opus`）；它用完时照第 8 节挂起，不会再往别处切。
@@ -158,11 +158,11 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 
 ### 8.2 挂起（agent 侧，`agent/claude_bridge_quota.go`）
 
-挂起属于一个登录：用同一个 token 的 claude-oauth profile 共用一份（没填 token 的 profile 用服务器的 token，算同一个登录），别的 token 不受影响。满足下面任一条就挂起到 `resetsAt + 1 分钟`（不知道重置时间就挂 30 分钟，之后的第一次调用就是探测，被拒的调用不花钱）：
+挂起属于一个登录：用同一个 token 的 claude-oauth profile 共用一份，别的 token 不受影响。满足下面任一条就挂起到 `resetsAt + 1 分钟`（不知道重置时间就挂 30 分钟，之后的第一次调用就是探测，被拒的调用不花钱）：
 
 - `status` 为 `rejected`（用完）；
 - 在花额外用量：`isUsingOverage`、`overageInUse`，或限制窗口就是 `overage`；
-- 状态为 `allowed_warning` 或 `allowed`，且带的用量数字（`utilization` 与 `surpassedThreshold` 取大）达到停止阈值（CLI 是从各窗口读数推出 `allowed_warning` 的，高用量也可能出现在 `allowed` 上，所以看数字不看状态）。阈值由 `ARTEX_CLAUDE_BRIDGE_QUOTA_STOP` 设置，默认 0.9，可写小数或百分数，1 表示只在硬上限或额外用量时停。没有数字的警告不处理：服务器的警告阈值没有文档，把它当成"快用完"可能在只用了一半的周窗口上停好几天。
+- 状态为 `allowed_warning` 或 `allowed`，且带的用量数字（`utilization` 与 `surpassedThreshold` 取大）达到停止阈值（CLI 是从各窗口读数推出 `allowed_warning` 的，高用量也可能出现在 `allowed` 上，所以看数字不看状态）。阈值固定为 0.9。没有数字的警告不处理：服务器的警告阈值没有文档，把它当成"快用完"可能在只用了一半的周窗口上停好几天。
 - 另外，turn 以 `quota_exhausted` 失败时，用错误里的 `resets_at` 挂起。
 
 挂起只会延长不会缩短（周窗口的挂起不会被五小时窗口的重置时间覆盖），"看起来正常"的事件也不会解除它；只有到时或者操作者手动恢复才解除。
@@ -193,12 +193,12 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 
 - sidecar 是懒启动的。构造 provider 不启动任何东西，校验 profile 很便宜；第一次调用才拉起。
 - sidecar 挂了：所有在途调用收到 `errBridgeExited`，下一次调用重新拉起。
-- 空闲回收（`reap`）：会话空闲超过 `ARTEX_CLAUDE_BRIDGE_IDLE`（默认 30 分钟）就关；sidecar 这么久没有会话也没有调用就停掉。
-- 会话上限 `ARTEX_CLAUDE_BRIDGE_MAX_SESSIONS`（默认 16），超出时关最久没用的空闲会话。
+- 空闲回收（`reap`）：会话空闲超过 30 分钟就关；sidecar 这么久没有会话也没有调用就停掉。
+- 会话上限 16，超出时关最久没用的空闲会话。
 - 每个会话的事件走独立队列，读取协程不会被某个慢消费者卡住。
 - 同一个会话上并发来了第二个调用：不排队，另开一次性会话处理。
 - 每个会话有自己的临时工作目录，关会话时删除。
-- sidecar 位置：`ARTEX_CLAUDE_BRIDGE_DIR`，否则在二进制旁边或工作目录下找 `claude-bridge/` 或 `sidecar/claude-bridge/`；Node 可执行文件可用 `ARTEX_CLAUDE_BRIDGE_NODE` 指定。
+- sidecar 位置：在二进制旁边或工作目录下找 `claude-bridge/` 或 `sidecar/claude-bridge/`；Node 用 `PATH` 里的 `node`。
 - 可观测性：每次重建在 info 级别打一条 `[claude-bridge] rebuilding session`，带 key、新会话 id、原因（历史分叉、新消息接不上、system prompt / 工具集 / 模型哪一项变了、会话已关闭、sidecar 重启、上一次尝试失败及其种类、refusal fallback、空闲回收或会话上限之后回来）、该 key 的第几次重建、历史条数。每个会话关闭时打一条 `[claude-bridge] session closed`：轮数、工具调用数、重建次数、打开原因、模型、是否降到了 refusal fallback、输入 / 输出 / cache 读 / cache 写 token；持久会话用 info，一次性会话用 debug。
 
 ## 10. 凭据与工具隔离
@@ -210,7 +210,7 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 - 账号的 claude.ai 连接器（Gmail、Drive 等）用 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 挡在会话外面。
 - CLI 不读任何本机设置（`settingSources: []`）。
 - 错误文本和 stderr 日志两边各擦一遍凭据形状的内容（sidecar 的 `scrub`，Go 的 `scrubBridgeText`），sidecar 出 bug 也漏不到日志里。
-- **`CLAUDE_CODE_OAUTH_TOKEN` 在服务器进程里**：和 ARTEX 其它启动密钥一样处理。它在 `secretEnv` 里，Linux 上重新 exec 时从 `/proc/<pid>/environ` 封掉，值经管道交回新进程；`New` 在 `ScrubSecretEnv` 之前调 `agent.CaptureClaudeOAuthToken` 把它留在内存，再从进程环境删掉。每次调用先选 token：profile 自己的，没有就用内存里这份（没捕获到时读当时的进程环境），都没有就在拉起 sidecar 之前返回 401，不退回本机 `claude` 登录。所以关了隔离（不降权，或非 Unix）时 agent 的 shell 也继承不到它，sidecar 的环境里也没有它。剩下的口子：CLI 进程自己的环境里有它那个会话的 token（CLI 只从环境读），关了隔离时，和服务器同一个用户的进程仍能从它的 `/proc/<pid>/environ` 读到。
+- **token 只在 profile 里**：只能在界面上存进 profile（和 API key 一样加密）。没有服务器级 token，也不能只靠环境变量配置；profile 没 token 就在拉起 sidecar 之前返回 401（`no usable Claude token (401)`），不退回本机 `claude` 登录。服务器环境里要是有 `CLAUDE_CODE_OAUTH_TOKEN`，也不用，和其它启动密钥一样在 `secretEnv` 里被删掉（Linux 上重新 exec 时从 `/proc/<pid>/environ` 封掉），所以关了隔离（不降权，或非 Unix）时 agent 的 shell 也继承不到它，sidecar 的环境里也没有它。剩下的口子：CLI 进程自己的环境里有它那个会话的 token（CLI 只从环境读），关了隔离时，和服务器同一个用户的进程仍能从它的 `/proc/<pid>/environ` 读到。
 - **模型手里只有宿主工具**：`tools: []`、`allowedTools` 只列 `mcp__artex__*`、显式 `disallowedTools`（第 4 节）、`strictMcpConfig: true`，再加"非宿主工具块即失步"（第 5 节）。sidecar 把 CLI 的 `system/init` 作为 `session_init` 转给宿主，里面出现非宿主工具时宿主打 warn，不判失败（判失败可能因为某个关不掉的工具让整个格式不可用）。agent 自己的 shell 不是沙箱，所以干脆不给。
 
 ## 11. 取舍：原生 tool use，不用 "code mode"

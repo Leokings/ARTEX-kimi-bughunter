@@ -15,13 +15,12 @@ import (
 )
 
 // Refusal fallback (design doc 7.1): a refused turn moves the conversation to
-// ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK (default claude-opus-5) in the same
-// profile. The fake sidecar's refuse* directives refuse only on the model they
+// claudeRefusalFallback (claude-opus-5) in the same profile. The fake sidecar's refuse* directives refuse only on the model they
 // name, so a call that reaches the fallback model is answered "on <model>".
 
 func newRefusalProvider(t *testing.T, h *bridgeHost, model string) *claudeBridgeProvider {
 	t.Helper()
-	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", "", ""), h)
+	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", fakeProfileToken, ""), h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,13 +62,7 @@ func opensOf(cmds []fakeBridgeCmd) []fakeBridgeCmd {
 	return out
 }
 
-func TestClaudeRefusalFallbackConfig(t *testing.T) {
-	for env, want := range map[string]string{"": "claude-opus-5", "off": "", " OFF ": "", " claude-opus-4-8 ": "claude-opus-4-8"} {
-		t.Setenv(claudeRefusalFallbackEnv, env)
-		if got := claudeRefusalFallbackFromEnv(); got != want {
-			t.Errorf("%q: got %q want %q", env, got, want)
-		}
-	}
+func TestSameBridgeModel(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		same bool
@@ -94,7 +87,6 @@ func TestClaudeRefusalFallbackConfig(t *testing.T) {
 func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
 	for _, directive := range []string{"refuse:opus", "refusestart:opus"} {
 		t.Run(directiveName(directive), func(t *testing.T) {
-			t.Setenv(claudeRefusalFallbackEnv, "")
 			logs := captureBridgeLogs(t)
 			h, logPath := newFakeBridgeHost(t, time.Hour)
 			p := newRefusalProvider(t, h, "") // the profile default, opus
@@ -158,7 +150,6 @@ func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
 // layers' bounded retries reissue it), and the reissued call, and every later
 // call under the key, runs on the fallback model.
 func TestClaudeBridgeRefusalAfterOutputSticksForTheReissue(t *testing.T) {
-	t.Setenv(claudeRefusalFallbackEnv, "")
 	logs := captureBridgeLogs(t)
 	h, logPath := newFakeBridgeHost(t, time.Hour)
 	p := newRefusalProvider(t, h, "claude-opus-5-5")
@@ -237,7 +228,6 @@ func TestClaudeBridgeRefusalAfterOutputSticksForTheReissue(t *testing.T) {
 // second attempt, whether the profile names that model or the key was moved
 // there by an earlier refusal.
 func TestClaudeBridgeRefusalOnFallbackModelDoesNotLoop(t *testing.T) {
-	t.Setenv(claudeRefusalFallbackEnv, "")
 	logs := captureBridgeLogs(t)
 	h, logPath := newFakeBridgeHost(t, time.Hour)
 	p := newRefusalProvider(t, h, "claude-opus-5")
@@ -268,29 +258,8 @@ func TestClaudeBridgeRefusalOnFallbackModelDoesNotLoop(t *testing.T) {
 	}
 }
 
-// ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK=off: the refusal is the call's error and
-// nothing is remembered.
-func TestClaudeBridgeRefusalFallbackOff(t *testing.T) {
-	t.Setenv(claudeRefusalFallbackEnv, "off")
-	h, logPath := newFakeBridgeHost(t, time.Hour)
-	p := newRefusalProvider(t, h, "claude-opus-5-5")
-	ctx := transcript.WithSessionID(context.Background(), "exp1-worker-off")
-	tools := []llm.ToolSchema{bridgeLookupTool}
-	_, _, _, err := bridgeCall(ctx, p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("refuse:claude-opus-5-5")}, Tools: tools})
-	if err == nil || !llmpool.Pinned(err) || !strings.Contains(err.Error(), claudeRefusalFallbackEnv+"=off") {
-		t.Fatalf("err %v", err)
-	}
-	if msg, _, _, err := bridgeCall(ctx, p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("refuse:nobody")}, Tools: tools}); err != nil || msg.Text() != "on claude-opus-5-5" {
-		t.Fatalf("%q %v", msg.Text(), err)
-	}
-	if got := commandTypes(fakeBridgeCommands(t, logPath)); got != "open,open" {
-		t.Fatalf("commands %s", got)
-	}
-}
-
 // A call without a session id switches only itself, and only in place.
 func TestClaudeBridgeRefusalOneShotSwitchesOnlyThatCall(t *testing.T) {
-	t.Setenv(claudeRefusalFallbackEnv, "")
 	h, logPath := newFakeBridgeHost(t, time.Hour)
 	p := newRefusalProvider(t, h, "claude-opus-5-5")
 	if msg, _, _, err := bridgeCall(context.Background(), p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("refuse:claude-opus-5-5")}}); err != nil || msg.Text() != "on claude-opus-5" {
@@ -324,7 +293,6 @@ func TestClaudeBridgeRefusalOneShotSwitchesOnlyThatCall(t *testing.T) {
 func TestClaudeBridgeRefusalAndLocalRetryBudgets(t *testing.T) {
 	for _, directive := range []string{"localthenrefuse:claude-opus-5-5", "refusethenlocal:claude-opus-5-5"} {
 		t.Run(directiveName(directive), func(t *testing.T) {
-			t.Setenv(claudeRefusalFallbackEnv, "")
 			h, logPath := newFakeBridgeHost(t, time.Hour)
 			p := newRefusalProvider(t, h, "claude-opus-5-5")
 			ctx := transcript.WithSessionID(context.Background(), "exp1-worker-"+directiveName(directive))
@@ -341,7 +309,6 @@ func TestClaudeBridgeRefusalAndLocalRetryBudgets(t *testing.T) {
 
 // The switch lasts until the key's session is reaped as idle.
 func TestClaudeBridgeRefusalFallbackEndsWhenReaped(t *testing.T) {
-	t.Setenv(claudeRefusalFallbackEnv, "")
 	h, logPath := newFakeBridgeHost(t, 150*time.Millisecond)
 	p := newRefusalProvider(t, h, "claude-opus-5-5")
 	key := "exp1-worker-reaped"
@@ -377,15 +344,13 @@ func TestClaudeBridgeRefusalFallbackEndsWhenReaped(t *testing.T) {
 // place, returned after output, refused again on the fallback model, or with
 // the fallback off.
 func TestClaudeBridgeRefusalDoesNotFailOver(t *testing.T) {
-	for _, c := range []struct{ name, env, directive, answer string }{
-		{"in-place", "", "refuse:haiku", "on claude-opus-5"},
-		{"after-output", "", "refusemid:haiku", ""},
-		{"refused-twice", "", "refuse:*", ""},
-		{"fallback-off", "off", "refuse:haiku", ""},
+	for _, c := range []struct{ name, directive, answer string }{
+		{"in-place", "refuse:haiku", "on claude-opus-5"},
+		{"after-output", "refusemid:haiku", ""},
+		{"refused-twice", "refuse:*", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv(claudeRefusalFallbackEnv, c.env)
-			pool, reg, paid, _ := claudeFailoverPool(t) // the subscription member's profile model is haiku
+			pool, reg, paid, _ := claudeFailoverPool(t)
 			ctx := transcript.WithSessionID(context.Background(), "exp1-worker-pool-"+c.name)
 			msg, _, _, err := bridgeCall(ctx, pool, llm.CompletionRequest{Messages: []llm.Message{llm.UserText(c.directive)}, Tools: []llm.ToolSchema{bridgeLookupTool}})
 			if c.answer != "" {

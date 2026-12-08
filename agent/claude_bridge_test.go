@@ -313,19 +313,11 @@ func fakeBridgeResetsAt() int64 {
 
 var bridgeLookupTool = llm.ToolSchema{Name: "lookup", Description: "Look up a city code.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"city": map[string]any{"type": "string"}}}}
 
-const fakeServerToken = "sk-ant-oat01-FAKE-SERVER-TOKEN-TESTONLY"
-
-func useClaudeServerToken(t *testing.T, tok *string) {
-	t.Helper()
-	prev := capturedClaudeToken.Load()
-	capturedClaudeToken.Store(tok)
-	t.Cleanup(func() { capturedClaudeToken.Store(prev) })
-}
+// fakeProfileToken is the token of the profiles the fake-sidecar tests use.
+const fakeProfileToken = "sk-ant-oat01-FAKE-PROFILE-TOKEN-TESTONLY"
 
 func newFakeBridgeHost(t *testing.T, idle time.Duration) (*bridgeHost, string) {
 	t.Helper()
-	tok := fakeServerToken
-	useClaudeServerToken(t, &tok)
 	logPath := filepath.Join(t.TempDir(), "commands.jsonl")
 	launch := func() (bridgeLaunch, error) {
 		return bridgeLaunch{
@@ -341,7 +333,7 @@ func newFakeBridgeHost(t *testing.T, idle time.Duration) (*bridgeHost, string) {
 
 func newFakeBridgeProvider(t *testing.T, h *bridgeHost) *claudeBridgeProvider {
 	t.Helper()
-	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", "haiku", "", "", ""), h)
+	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", "haiku", "", fakeProfileToken, ""), h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,9 +904,8 @@ func TestClaudeOAuthConfig(t *testing.T) {
 	t.Setenv("ARTEX_LLM_MODEL", "opus")
 	t.Setenv("ARTEX_LLM_BASE_URL", "https://ignored.example")
 	t.Setenv("ANTHROPIC_API_KEY", "")
-	env, ok := FromEnv()
-	if !ok || env.Format != FormatClaudeOAuth || env.Model != "opus" || env.BaseURL != "" {
-		t.Fatalf("FromEnv %+v %v", env, ok)
+	if env, ok := FromEnv(); ok {
+		t.Fatalf("claude-oauth has no env-only setup: %+v", env)
 	}
 	if got := bridgeChildEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=k", "ARTEX_SECRET_KEY=s", "ARTEX_PG_PASSWORD=p", "CLAUDE_CODE_OAUTH_TOKEN=t", "HOME=/h"}); strings.Join(got, " ") != "PATH=/bin HOME=/h" {
 		t.Fatalf("child env %v", got)
@@ -922,8 +913,8 @@ func TestClaudeOAuthConfig(t *testing.T) {
 }
 
 // useDefaultBridgeLaunch points defaultBridgeLaunch at the fake sidecar through
-// its overrides: ARTEX_CLAUDE_BRIDGE_NODE is this test binary, and
-// ARTEX_CLAUDE_BRIDGE_DIR a package whose dist/main.js the fake ignores.
+// its test hooks: bridgeNode is this test binary, and bridgeDirLookup returns a
+// package whose dist/main.js the fake ignores.
 func useDefaultBridgeLaunch(t *testing.T) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -937,9 +928,10 @@ func useDefaultBridgeLaunch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dist", "main.js"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ARTEX_CLAUDE_BRIDGE_NODE", exe)
-	t.Setenv("ARTEX_CLAUDE_BRIDGE_DIR", dir)
-	useClaudeServerToken(t, nil)
+	node, lookup := bridgeNode, bridgeDirLookup
+	t.Cleanup(func() { bridgeNode, bridgeDirLookup = node, lookup })
+	bridgeNode = exe
+	bridgeDirLookup = func() (string, error) { return dir, nil }
 }
 
 func launchLogins(t *testing.T) []string {
@@ -957,28 +949,15 @@ func launchLogins(t *testing.T) []string {
 	return got
 }
 
-// The server captures CLAUDE_CODE_OAUTH_TOKEN and then scrubs it from its
-// environment. The sidecar's environment never carries it: every open (the
-// first start, the restart after a crash, the one after the idle reaper) sends
-// the captured token in the command.
-func TestClaudeBridgeServerTokenTravelsWithEachCommand(t *testing.T) {
+// The sidecar's environment never carries a Claude token, even when the
+// server's has one: every open (the first start, the restart after a crash,
+// the one after the idle reaper) sends the profile's token in the command.
+func TestClaudeBridgeProfileTokenTravelsWithEachCommand(t *testing.T) {
 	useDefaultBridgeLaunch(t)
-	const probe = "sk-ant-oat01-TEST-NOT-A-TOKEN"
-	t.Setenv(claudeOAuthTokenEnv, " "+probe+" ")
-	CaptureClaudeOAuthToken()
-	os.Unsetenv(claudeOAuthTokenEnv)
-	if got := claudeServerToken(); got != probe {
-		t.Fatalf("server token %q, want the captured one trimmed", got)
-	}
-	// The captured value is the one passed on, even if the variable reappears.
-	os.Setenv(claudeOAuthTokenEnv, "other")
-	if got := claudeServerToken(); got != probe {
-		t.Fatalf("server token %q, want only the captured one", got)
-	}
+	t.Setenv(claudeOAuthTokenEnv, "sk-ant-oat01-INHERITED-TESTONLY")
 	if got := launchLogins(t); len(got) != 0 {
 		t.Fatalf("launch env logins %q, want none", got)
 	}
-	os.Unsetenv(claudeOAuthTokenEnv)
 
 	envLog := filepath.Join(t.TempDir(), "logins")
 	cmdLog := filepath.Join(t.TempDir(), "commands.jsonl")
@@ -1035,8 +1014,8 @@ func TestClaudeBridgeServerTokenTravelsWithEachCommand(t *testing.T) {
 	for _, c := range fakeBridgeCommands(t, cmdLog) {
 		if c.Type == "open" {
 			opens++
-			if c.Options.OAuthToken != probe {
-				t.Errorf("open %s without the captured token", c.Session)
+			if c.Options.OAuthToken != fakeProfileToken {
+				t.Errorf("open %s without the profile's token", c.Session)
 			}
 		}
 	}
@@ -1045,49 +1024,37 @@ func TestClaudeBridgeServerTokenTravelsWithEachCommand(t *testing.T) {
 	}
 }
 
-// Without a profile token or a server token a call, a model list and a
-// connection test fail with a 401 before the sidecar starts; there is no
-// fallback to a login of the machine.
+// Without a profile token a call, a model list and a connection test fail with
+// ClaudeTokenMessage before the sidecar starts; CLAUDE_CODE_OAUTH_TOKEN in the
+// server's environment and a login of the machine are never used.
 func TestClaudeBridgeWithoutTokenNeverStarts(t *testing.T) {
 	useDefaultBridgeLaunch(t)
-	t.Setenv(claudeOAuthTokenEnv, "")
-	os.Unsetenv(claudeOAuthTokenEnv)
-	CaptureClaudeOAuthToken()
-	if capturedClaudeToken.Load() != nil {
-		t.Fatal("an unset variable was captured")
-	}
+	t.Setenv(claudeOAuthTokenEnv, "sk-ant-oat01-TEST-FROM-ENV")
 	starts := 0
 	h := newBridgeHost(func() (bridgeLaunch, error) {
 		starts++
 		return bridgeLaunch{}, errors.New("must not start")
 	}, time.Hour, 16)
 	t.Cleanup(h.close)
-	p := newFakeBridgeProvider(t, h)
-	_, _, _, err := bridgeCall(transcript.WithSessionID(context.Background(), "exp1-worker-notoken"), p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("say:hi")}, Tools: []llm.ToolSchema{bridgeLookupTool}})
-	if !IsClaudeAuthError(err) || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "setup-token") {
+	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", "haiku", "", " ", ""), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = bridgeCall(transcript.WithSessionID(context.Background(), "exp1-worker-notoken"), p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("say:hi")}, Tools: []llm.ToolSchema{bridgeLookupTool}})
+	if !IsClaudeAuthError(err) || !strings.Contains(err.Error(), "status 401") || !strings.HasSuffix(err.Error(), ClaudeTokenMessage) {
 		t.Fatalf("call without a token: %v", err)
 	}
 	if _, err := h.listModels(context.Background(), " ", ""); !IsClaudeAuthError(err) {
 		t.Fatalf("model list without a token: %v", err)
 	}
-	if _, _, err := TestConnection(context.Background(), ConfigFrom("claude-oauth", "haiku", "", "", "")); err == nil || !strings.Contains(err.Error(), "setup-token") {
+	if _, _, err := TestConnection(context.Background(), ConfigFrom("claude-oauth", "haiku", "", "", "")); !IsClaudeAuthError(err) {
 		t.Fatalf("connection test without a token: %v", err)
 	}
-	blank := "  "
-	useClaudeServerToken(t, &blank)
-	if _, err := resolveClaudeToken(""); !IsClaudeAuthError(err) {
-		t.Fatalf("blank server token: %v", err)
-	}
-	useClaudeServerToken(t, nil)
 	if starts != 0 {
 		t.Fatalf("the sidecar was started %d time(s) without a token", starts)
 	}
-	os.Setenv(claudeOAuthTokenEnv, "sk-ant-oat01-TEST-FROM-ENV")
-	if got, err := resolveClaudeToken(""); err != nil || got != "sk-ant-oat01-TEST-FROM-ENV" {
-		t.Fatalf("resolve %q %v, want the environment's value", got, err)
-	}
 	if got, err := resolveClaudeToken(" sk-ant-oat01-PROFILE "); err != nil || got != "sk-ant-oat01-PROFILE" {
-		t.Fatalf("resolve %q %v, want the profile's token first", got, err)
+		t.Fatalf("resolve %q %v, want the profile's token", got, err)
 	}
 	if got := launchLogins(t); len(got) != 0 {
 		t.Fatalf("launch env logins %q, want none", got)
@@ -1112,7 +1079,7 @@ func TestClaudeOAuthCachePolicyIgnoresAffinity(t *testing.T) {
 // Profiles on different tokens never continue each other's sessions.
 func TestClaudeBridgeSessionsAreNeverSharedAcrossTokens(t *testing.T) {
 	h, logPath := newFakeBridgeHost(t, time.Hour)
-	const tokA, tokB = "sk-ant-oat01-SESSION-A-TESTONLY", "sk-ant-oat01-SESSION-B-TESTONLY"
+	const tokA, tokB, tokC = "sk-ant-oat01-SESSION-A-TESTONLY", "sk-ant-oat01-SESSION-B-TESTONLY", "sk-ant-oat01-SESSION-C-TESTONLY"
 	mk := func(token string) *claudeBridgeProvider {
 		p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", "haiku", "", token, ""), h)
 		if err != nil {
@@ -1120,14 +1087,14 @@ func TestClaudeBridgeSessionsAreNeverSharedAcrossTokens(t *testing.T) {
 		}
 		return p
 	}
-	a, b, server := mk(tokA), mk(tokB), mk("")
+	a, b, c3 := mk(tokA), mk(tokB), mk(tokC)
 	ctx := transcript.WithSessionID(context.Background(), "exp1-worker-shared-key")
 	tools := []llm.ToolSchema{bridgeLookupTool}
 	hist := []llm.Message{llm.UserText("whoami")}
 	for _, c := range []struct {
 		p    *claudeBridgeProvider
 		want string
-	}{{a, "token " + tokA}, {b, "token " + tokB}, {server, "token " + fakeServerToken}} {
+	}{{a, "token " + tokA}, {b, "token " + tokB}, {c3, "token " + tokC}} {
 		msg, _, _, err := bridgeCall(ctx, c.p, llm.CompletionRequest{Messages: hist, Tools: tools})
 		if err != nil || msg.Text() != c.want {
 			t.Fatalf("got %q %v, want the provider's own token", msg.Text(), err)
@@ -1154,11 +1121,11 @@ func TestClaudeBridgeSessionsAreNeverSharedAcrossTokens(t *testing.T) {
 			}
 		}
 	}
-	if len(opened) != 3 || cmds[0].Options.OAuthToken != tokA || cmds[2].Options.OAuthToken != tokB || cmds[4].Options.OAuthToken != fakeServerToken {
-		t.Fatal("each provider must open its own session with its own token (the server's for a profile without one)")
+	if len(opened) != 3 || cmds[0].Options.OAuthToken != tokA || cmds[2].Options.OAuthToken != tokB || cmds[4].Options.OAuthToken != tokC {
+		t.Fatal("each provider must open its own session with its own token")
 	}
 	o := bridgeSessionOptions{Model: "haiku", System: "s"}
-	if bridgeOptionsDigest(o, a.credential) == bridgeOptionsDigest(o, b.credential) || bridgeOptionsDigest(o, a.credential) == bridgeOptionsDigest(o, server.credential) {
+	if bridgeOptionsDigest(o, a.credential) == bridgeOptionsDigest(o, b.credential) || bridgeOptionsDigest(o, a.credential) == bridgeOptionsDigest(o, c3.credential) {
 		t.Fatal("the session fingerprint ignores the login")
 	}
 	if fp := bridgeOptionsDigest(o, a.credential); fp.changed(bridgeOptionsDigest(o, b.credential)) == "" {
@@ -1225,11 +1192,11 @@ func TestClaudeBridgeListModels(t *testing.T) {
 	if len(cmds) != 1 || cmds[0].Type != "models" || cmds[0].ID == "" || cmds[0].Options.OAuthToken != tok || cmds[0].Options.Proxy != "http://proxy.example:3128" {
 		t.Fatal("the models command must carry the trimmed token and the proxy")
 	}
-	if _, err := h.listModels(context.Background(), "", ""); err != nil {
-		t.Fatal(err)
+	if _, err := h.listModels(context.Background(), "", ""); !IsClaudeAuthError(err) {
+		t.Fatalf("a list without a token: %v", err)
 	}
-	if cmds := fakeBridgeCommands(t, logPath); cmds[1].Options.OAuthToken != fakeServerToken {
-		t.Fatal("the server's token must be sent for a list without a profile token")
+	if cmds := fakeBridgeCommands(t, logPath); len(cmds) != 1 {
+		t.Fatal("a list without a token must not reach the sidecar")
 	}
 	_, err = h.listModels(context.Background(), fakeRejectedToken, "")
 	if !IsClaudeAuthError(err) || strings.Contains(err.Error(), "TESTONLY") {

@@ -38,8 +38,8 @@ type bridgeModelsCmd struct {
 	Options bridgeModelsOptions `json:"options"`
 }
 
-// ListClaudeModels asks the sidecar for the models Claude Code offers the token
-// (profile token, else the server's). No model request is made.
+// ListClaudeModels asks the sidecar for the models Claude Code offers the
+// profile's token. No model request is made.
 func ListClaudeModels(ctx context.Context, token, proxy string) ([]ClaudeModel, error) {
 	return sharedBridgeHost().listModels(ctx, token, proxy)
 }
@@ -109,9 +109,8 @@ type claudeAPIModelsPage struct {
 	LastID  string `json:"last_id"`
 }
 
-// ListClaudeAPIModels reads GET /v1/models with the token (profile token, else
-// the server's) through client, skipping retired models. A 401 is a
-// ClaudeAuthError.
+// ListClaudeAPIModels reads GET /v1/models with the profile's token through
+// client, skipping retired models. A 401 is a ClaudeAuthError.
 func ListClaudeAPIModels(ctx context.Context, client *http.Client, token string) ([]ClaudeModel, error) {
 	token, err := resolveClaudeToken(token)
 	if err != nil {
@@ -139,7 +138,7 @@ func ListClaudeAPIModels(ctx context.Context, client *http.Client, token string)
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized {
-			return nil, &ClaudeAuthError{msg: "claude-oauth: status 401: the Models API rejected the Claude token"}
+			return nil, &ClaudeAuthError{detail: "the Models API rejected the token"}
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("claude-oauth: the Models API answered %d", resp.StatusCode)

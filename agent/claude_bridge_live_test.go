@@ -27,21 +27,21 @@ import (
 // few short turns of the subscription, so it only runs when asked:
 //
 //	ARTEX_CLAUDE_BRIDGE_LIVE=1 [ARTEX_CLAUDE_BRIDGE_LIVE_MODEL=haiku] \
-//	ARTEX_CLAUDE_BRIDGE_DIR=<built sidecar/claude-bridge> go test ./agent/ -run TestClaudeBridgeLive -v
+//	ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN=<setup-token> go test ./agent/ -run TestClaudeBridgeLive -v
+//
+// with sidecar/claude-bridge built (npm ci && npm run build).
 func TestClaudeBridgeLive(t *testing.T) {
 	if os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE") != "1" {
 		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE=1 to run against the real service")
 	}
-	if claudeServerToken() == "" {
-		t.Skip("set CLAUDE_CODE_OAUTH_TOKEN to a `claude setup-token` token")
-	}
+	tok := liveToken(t)
 	model := os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_MODEL")
 	if model == "" {
 		model = "haiku"
 	}
 	h := newBridgeHost(defaultBridgeLaunch, time.Hour, 4)
 	t.Cleanup(h.close)
-	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", "", ""), h)
+	p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", tok, ""), h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +143,14 @@ func TestClaudeBridgeLive(t *testing.T) {
 	t.Logf("agentcore run: %q after %d tool call(s)", reply, calls)
 
 	// 6. the connection test path of the profile page
-	lat, test, err := TestConnection(base, ConfigFrom("claude-oauth", model, "", "", ""))
+	lat, test, err := TestConnection(base, ConfigFrom("claude-oauth", model, "", tok, ""))
 	if err != nil {
 		t.Fatalf("TestConnection: %v", err)
 	}
 	t.Logf("TestConnection: %q in %v", test, lat.Round(time.Millisecond))
 
 	// 7. the profile's thinking switch and effort reach the SDK
-	tc := ConfigFrom("claude-oauth", model, "", "", "")
+	tc := ConfigFrom("claude-oauth", model, "", tok, "")
 	tc.ThinkingType, tc.ReasoningEffort = "enabled", "low"
 	tp, err := newClaudeBridgeProvider(tc, h)
 	if err != nil {
@@ -228,16 +228,7 @@ func TestClaudeBridgeLiveModels(t *testing.T) {
 	t.Cleanup(h.close)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	var logins []struct{ name, token string }
-	if claudeServerToken() != "" {
-		logins = append(logins, struct{ name, token string }{"server token", ""})
-	}
-	if tok := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN")); tok != "" {
-		logins = append(logins, struct{ name, token string }{"profile token", tok})
-	}
-	if len(logins) == 0 {
-		t.Skip("set CLAUDE_CODE_OAUTH_TOKEN or ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN to a `claude setup-token` token")
-	}
+	logins := []struct{ name, token string }{{"profile token", liveToken(t)}}
 	for _, l := range logins {
 		start := time.Now()
 		models, err := h.listModels(ctx, l.token, "")
@@ -316,4 +307,14 @@ func TestClaudeBridgeLiveProfileToken(t *testing.T) {
 			t.Fatal("the raw response capture carries the token")
 		}
 	}
+}
+
+// liveToken is the `claude setup-token` token the live tests run on.
+func liveToken(t *testing.T) string {
+	t.Helper()
+	tok := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN"))
+	if tok == "" {
+		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN to a `claude setup-token` token")
+	}
+	return tok
 }

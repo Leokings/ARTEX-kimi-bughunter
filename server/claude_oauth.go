@@ -32,7 +32,8 @@ func claudeOAuthStoredToken(stored *db.LLMProfile, proxy string) (token string, 
 }
 
 // listClaudeModels answers POST /api/llm/models for claude-oauth: the Models
-// API list for the token, else Claude Code's own list; a 401 is reported as is.
+// API list for the profile's token, else Claude Code's own list. No token, or
+// a 401, is reported as agent.ClaudeTokenMessage.
 func (s *Server) listClaudeModels(w http.ResponseWriter, r *http.Request, formToken, proxy string, stored *db.LLMProfile) {
 	token := formToken
 	if token == "" {
@@ -41,6 +42,10 @@ func (s *Server) listClaudeModels(w http.ResponseWriter, r *http.Request, formTo
 			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeTokenWithheld})
 			return
 		}
+	}
+	if token == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": agent.ClaudeTokenMessage})
+		return
 	}
 	var proxyURL *url.URL
 	if proxy != "" {
@@ -52,12 +57,12 @@ func (s *Server) listClaudeModels(w http.ResponseWriter, r *http.Request, formTo
 	}
 	models, err := s.claudeAPIModels(r.Context(), token, proxy, proxyURL)
 	if agent.IsClaudeAuthError(err) {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": claudeModelsError(err, token != "")})
+		writeJSON(w, 200, map[string]any{"ok": false, "error": claudeModelsError(err)})
 		return
 	}
 	if len(models) == 0 {
 		if models, err = claudeModelList(r.Context(), token, proxy); err != nil {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeModelsError(err, token != "")})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeModelsError(err)})
 			return
 		}
 	}
@@ -94,12 +99,9 @@ func (s *Server) claudeAPIModels(ctx context.Context, token, proxy string, proxy
 
 const claudeTokenWithheld = "the saved CLAUDE_CODE_OAUTH_TOKEN is only sent over the proxy it was saved for: enter the token again to use a different proxy"
 
-func claudeModelsError(err error, withToken bool) string {
+func claudeModelsError(err error) string {
 	if agent.IsClaudeAuthError(err) {
-		if withToken {
-			return "Claude rejected the token (401): it is invalid, revoked or expired. Run `claude setup-token` again and paste the new token."
-		}
-		return "no usable Claude token (401): paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field, or set CLAUDE_CODE_OAUTH_TOKEN for the server"
+		return agent.ClaudeTokenMessage
 	}
 	return "could not load the model list from Claude Code: " + err.Error()
 }

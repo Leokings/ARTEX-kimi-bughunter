@@ -326,7 +326,6 @@ WORKDIR /app
 COPY sidecar/claude-bridge/package.json sidecar/claude-bridge/package-lock.json /app/claude-bridge/
 COPY --from=claude-bridge /src/sidecar/claude-bridge/dist /app/claude-bridge/dist
 RUN --mount=type=cache,target=/root/.npm set -eux;     cd /app/claude-bridge;     npm ci --omit=dev --ignore-scripts --no-audit --no-fund;     rm -rf node_modules/@anthropic-ai/claude-agent-sdk-linux-*-musl;     bin="$(ls -d node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude | head -n1)";     test -x "$bin";     "$bin" --version
-ENV ARTEX_CLAUDE_BRIDGE_DIR=/app/claude-bridge
 # A passwd and group entry for the agent executor (the default -exec-uid and
 # -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and
 # programs that look their own user up refuse to start without an entry: ssh

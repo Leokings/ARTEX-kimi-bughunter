@@ -158,8 +158,8 @@ const FormatOllama llm.Format = "ollama"
 const FormatBedrockGateway llm.Format = "bedrock-gateway"
 
 // FormatClaudeOAuth runs the model on a Claude subscription through the Claude
-// Agent SDK sidecar (see claude_bridge.go). Its key is a `claude setup-token`
-// token (else the server's CLAUDE_CODE_OAUTH_TOKEN); it has no base URL.
+// Agent SDK sidecar (see claude_bridge.go). Its key is the profile's
+// `claude setup-token` token (required); it has no base URL.
 const FormatClaudeOAuth llm.Format = "claude-oauth"
 
 // DefaultOllamaBaseURL is the base of Ollama's OpenAI-compatible endpoint the
@@ -191,8 +191,8 @@ func normalizeOllamaBaseURL(raw string) string {
 }
 
 // NeedsAPIKey reports whether this provider format requires an API key to be
-// usable. Ollama (local server) and claude-oauth (its token may be the
-// server's) are keyless; every other cloud format needs one.
+// usable. Ollama (local server) is keyless; claude-oauth reports its missing
+// token itself (a 401 with ClaudeTokenMessage); every other cloud format needs one.
 func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama && c.Format != FormatClaudeOAuth }
 
 // CompactionWindow returns the model context window in TOKENS for compaction
@@ -245,7 +245,7 @@ const defaultOpenAIResponsesModel = "gpt-6.2-sol"
 
 // FromEnv resolves the LLM provider config:
 //
-//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama|bedrock-gateway|claude-oauth (default: inferred from keys)
+//	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama|bedrock-gateway (default: inferred from keys)
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
 //	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1)
 //	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
@@ -307,11 +307,8 @@ func FromEnv() (Config, bool) {
 			return Config{}, false
 		}
 	case "claude-oauth":
-		c.Format = FormatClaudeOAuth
-		c.BaseURL = "" // fixed endpoint; the token comes from CLAUDE_CODE_OAUTH_TOKEN
-		if c.Model == "" {
-			c.Model = defaultClaudeOAuthModel
-		}
+		// Only a saved profile carries the token: there is no env-only setup.
+		return Config{}, false
 	default:
 		c.Format = llm.FormatAnthropic
 		c.APIKey = anthKey

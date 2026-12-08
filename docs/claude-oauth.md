@@ -22,28 +22,24 @@ restrictions without notice. If in doubt, use an API-key profile instead.
 ## Setup
 
 1. **Get a token.** Run `claude setup-token` on a machine with a browser. The
-   printed token is the only login ARTEX uses: paste it into the profile's
-   `CLAUDE_CODE_OAUTH_TOKEN` field (step 3; stored encrypted like an API key),
-   or put it in `.env` as `CLAUDE_CODE_OAUTH_TOKEN=...` for every profile that
-   has no token of its own (`docker-compose.yml` passes it to the `artex`
-   service; a new value takes a restart). A profile's token wins over the
-   server's. With neither, calls fail with a 401 before the sidecar starts; a
-   `claude` login of the machine is never used. The token is a credential of
-   your Claude account: keep `.env` private. ARTEX reads the server token at
-   startup and removes it from its own environment with its other startup
-   secrets, so agent shells, tools and MCP servers do not inherit it. The
-   sidecar gets no token in its environment either: each session's token
-   travels in the command that opens it, and every Claude Code process runs
-   with a private, empty config directory.
+   printed token is the only login ARTEX uses, and only in the UI: paste it
+   into the profile's `CLAUDE_CODE_OAUTH_TOKEN` field (step 3; stored encrypted
+   like an API key). There is no server-wide token and no environment-only
+   setup. A profile without a token fails with `no usable Claude token (401)`
+   before the sidecar starts; a `claude` login of the machine is never used.
+   A `CLAUDE_CODE_OAUTH_TOKEN` in the server's environment is ignored and
+   removed with the other startup secrets, so agent shells, tools and MCP
+   servers do not inherit it. The sidecar gets no token in its environment
+   either: each session's token travels in the command that opens it, and every
+   Claude Code process runs with a private, empty config directory.
 2. **Make sure the sidecar is available.** The Docker image builds and installs
    it at `/app/claude-bridge`. In a source checkout, build it once:
    `cd sidecar/claude-bridge && npm ci && npm run build` (Node 22). ARTEX finds
    it next to the binary (`claude-bridge/` or `sidecar/claude-bridge/`) or
-   under the working directory; `ARTEX_CLAUDE_BRIDGE_DIR` overrides the
-   location and `ARTEX_CLAUDE_BRIDGE_NODE` the Node executable.
+   under the working directory, and runs it with `node` from `PATH`.
 3. **Create a profile.** System → LLM Profiles → New, format *Claude OAuth*.
-   Paste the token into `CLAUDE_CODE_OAUTH_TOKEN` (write-only; leave it empty to
-   use the server's, or tick *Remove the saved token* to go back to it). The
+   Paste the token into `CLAUDE_CODE_OAUTH_TOKEN` (write-only; left empty, the
+   saved token is kept, as with an API key). The
    model defaults to `opus` (the Claude CLI's alias for the newest Opus) and
    the reasoning effort to `high`, for every role that runs on the profile
    (planner, workers, main agent, chat, helpers); any other full model ID or a
@@ -51,9 +47,7 @@ restrictions without notice. If in doubt, use an API-key profile instead.
    model picker lists the models the Anthropic Models API (`GET /v1/models`,
    through the profile's proxy) returns for the token, or Claude Code's own
    list when that request fails or returns nothing. Thinking *Enabled* maps to adaptive thinking with summarized
-   display, *Disabled* turns it off. *Test connection* makes one real call. For
-   an environment-only setup, `ARTEX_LLM_PROVIDER=claude-oauth` and optionally
-   `ARTEX_LLM_MODEL` (same defaults).
+   display, *Disabled* turns it off. *Test connection* makes one real call.
 4. **Know what happens at the limit.** A subscription's work never moves to
    another profile: not through the failover pool, not through a task's
    profile chain, not through a circuit breaker. When a window is used up,
@@ -63,14 +57,10 @@ restrictions without notice. If in doubt, use an API-key profile instead.
    fallback for this; if one exists, the subscription profile is still the end
    of every chain it is in.
 
-Other settings: `ARTEX_CLAUDE_BRIDGE_IDLE` (default `30m`) closes sessions and
-stops the sidecar after that much inactivity; `ARTEX_CLAUDE_BRIDGE_MAX_SESSIONS`
-(default 16) caps live sessions, closing the least recently used idle one;
-`ARTEX_CLAUDE_BRIDGE_QUOTA_STOP` (default `0.9`) is the share of a usage window
-at which new work stops (a fraction, or a percentage such as `85`; `1` stops
-only at the hard limit or on extra usage); `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK`
-(default `claude-opus-5`, `off` to disable) is the model a conversation moves
-to when a safeguard refuses a turn (see below). A profile proxy must be `http://` or
+Fixed behaviour: sessions idle for 30 minutes are closed, and the sidecar
+stops after that much inactivity; at most 16 sessions are live, the least
+recently used idle one is closed beyond that; new work stops at 90% of a usage
+window; a refused turn moves to `claude-opus-5` (see below). A profile proxy must be `http://` or
 `https://`; the CLI uses it for its API traffic. Proxy variables inherited from
 the environment are not used.
 
@@ -89,8 +79,7 @@ new model call starts on it) when the following happens; the hold belongs to
 the token, so profiles on another token keep running:
 
 - the window is refused (used up);
-- the reported usage of the window reaches `ARTEX_CLAUDE_BRIDGE_QUOTA_STOP`
-  (default 90%). The CLI reports usage only for the currently limiting window
+- the reported usage of the window reaches 90%. The CLI reports usage only for the currently limiting window
   and not on every request, sometimes only as the warning threshold passed;
   when a report carries no figure (a bare warning), ARTEX does not act on it;
 - requests are being served from paid extra usage (`is_using_overage`, extra
@@ -166,7 +155,7 @@ Left unset, `/dev/null` is mounted and the panel uses the second source.
 ARTEX only reads the file. Its access token lasts a few hours and the `claude`
 CLI on the host refreshes it when it runs; once it has expired the panel keeps
 the last reading, marked stale, and says the login has expired. Model calls
-are not affected: they keep using `CLAUDE_CODE_OAUTH_TOKEN`.
+are not affected: they use the profile's token.
 
 The request goes through the claude-oauth profile's proxy, if one is set. The
 token stays on the server and is never logged.
@@ -207,8 +196,8 @@ The task holds described above do not depend on this panel.
 When the model's safeguards stop a reply (stop reason `refusal`, for example a
 reply flagged by the cyber safeguards), ARTEX does not take the refused reply
 as an answer. It moves that conversation to the refusal fallback model,
-`ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK` (default `claude-opus-5`, Opus 5; the
-profile default is `opus`, the newest Opus), in the same profile and on the same
+`claude-opus-5` (Opus 5; the profile default is `opus`, the newest Opus), in
+the same profile and on the same
 subscription. Effort, thinking, tools and system prompt stay as the profile
 sets them; the conversation is rebuilt on the new model from ARTEX's own
 history, which does not contain the refused reply.
@@ -219,12 +208,11 @@ history, which does not contain the refused reply.
   new model: the task router's retry on the same profile, or a worker's rerun
   after a model error.
 - The conversation stays on the fallback model until its session is closed for
-  inactivity (`ARTEX_CLAUDE_BRIDGE_IDLE`). Other conversations are not
+  inactivity (30 minutes). Other conversations are not
   affected, a call without a session switches only itself, and a restart starts
   from the profile's model again.
 - A refusal on the fallback model itself (a profile set to `claude-opus-5`, or a
-  conversation that already moved), or any refusal with the setting `off`, is
-  reported as an error. No other profile is ever used for it.
+  conversation that already moved) is reported as an error. No other profile is ever used for it.
 - Opus 5 runs on the same subscription and counts against the same limits
   (including the weekly Opus window); a used-up window holds it like any other
   (previous section).

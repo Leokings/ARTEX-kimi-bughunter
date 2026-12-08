@@ -196,7 +196,7 @@ def deployment() -> Svg:
     anth = s.rbox("anth", 440, 105, 240, 64, "Anthropic API", ["Claude subscription"], fill=C_EXT)
     tg = s.rbox("tg", 740, 105, 240, 64, "test targets", ["approved task scope"], fill=C_EXT)
 
-    login = s.rbox("login", 40, 250, 260, 90, "Claude login", ["claude setup-token", "-> .env CLAUDE_CODE_OAUTH_TOKEN"], fill=C_HOST)
+    login = s.rbox("login", 40, 250, 260, 90, "Claude login", ["claude setup-token", "-> profile token field"], fill=C_HOST)
     cred = s.rbox("cred", 40, 420, 260, 90, "CLI login file", ["~/.claude/.credentials.json", "optional: usage panel"], fill=C_HOST)
     web = s.rbox("web", 40, 590, 260, 90, "browser", ["ARTEX console", "LLM profiles · dashboard"], fill=C_HOST)
 

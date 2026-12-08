@@ -42,12 +42,12 @@ changes small so upstream releases merge cleanly; upstream's documentation appli
   (`mcp__artex__<name>`); the CLI's built-in tools are removed and denied by name. A tool call is
   held open until ARTEX executes it through its usual sandbox and approval gates.
 - **Quota-aware, never silently paid.** The CLI's rate-limit events drive a subscription hold.
-  At `ARTEX_CLAUDE_BRIDGE_QUOTA_STOP` (default 90%) of the limiting window, on a used-up window,
+  At 90% of the limiting window, on a used-up window,
   or once requests start being served from extra usage, no new call starts: workers block at a
   clean checkpoint, the planner pauses, the task timeout stops running, and the task resumes by
   itself after the reset. Subscription work never fails over to another profile.
 - **Refusal fallback.** If a safeguard refuses a turn, that conversation moves to
-  `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK` (default `claude-opus-5`) on the same subscription,
+  `claude-opus-5` on the same subscription,
   rebuilt from ARTEX's own history without the refused reply.
 - **Usage panel.** The dashboard shows the five-hour, weekly and Fable weekly windows.
 
@@ -64,24 +64,22 @@ git clone https://github.com/cos7/ARTEX-claude-bughunter.git
 cd ARTEX-claude-bughunter
 cp .env.example .env
 #   POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN   as upstream
-#   CLAUDE_CODE_OAUTH_TOKEN=...             run `claude setup-token` on a machine with a browser
 #   ARTEX_CLAUDE_LOGIN_FILE=...             optional: host ~/.claude/.credentials.json, for the usage panel
 docker compose build artex artex-runner
 docker compose --profile build-only build artex-worker artex-egress-proxy
 docker compose up -d
 ```
 
-Then in the panel: **System → LLM Profiles → New**, format *Claude OAuth*. Paste a
-`claude setup-token` token into the profile, or leave it empty to use the server's
-`CLAUDE_CODE_OAUTH_TOKEN`; without either the profile fails (a machine `claude` login is never
-used). The model picker lists what the Anthropic Models API returns for the token. The default
-model is `opus` at `high` effort; *Test connection* makes one real call.
-Bind the profile to the roles you want, or set `ARTEX_LLM_PROVIDER=claude-oauth` for an
-environment-only setup.
+Then in the panel: **System → LLM Profiles → New**, format *Claude OAuth*. Run
+`claude setup-token` on a machine with a browser and paste the token into the profile's
+`CLAUDE_CODE_OAUTH_TOKEN` field; tokens live only in profiles (no server-wide token, no
+environment-only setup, never a machine `claude` login). The model picker lists what the
+Anthropic Models API returns for the token. The default model is `opus` at `high` effort;
+*Test connection* makes one real call. Bind the profile to the roles you want.
 
 From source: build the sidecar once (`cd sidecar/claude-bridge && npm ci && npm run build`,
 Node 22), get a token with `claude setup-token`, then follow upstream's [install guide](INSTALL.md).
-All settings (`ARTEX_CLAUDE_BRIDGE_*`) are in [docs/claude-oauth.md](docs/claude-oauth.md).
+Details are in [docs/claude-oauth.md](docs/claude-oauth.md).
 
 ## What the fork changes
 

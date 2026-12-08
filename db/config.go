@@ -25,7 +25,6 @@ type LLMProfile struct {
 	APIKey             string  `json:"-"` // never serialized to UI
 	CustomHeaders      string  `json:"-"` // encrypted at rest; never serialized to UI
 	ClearCustomHeaders bool    `json:"-"`
-	ClearAPIKey        bool    `json:"-"`
 	APIKeyHint         string  `json:"api_key_hint,omitempty"`
 	RatePerSecond      float64 `json:"rate_per_second"`
 	RatePerMinute      float64 `json:"rate_per_minute"`
@@ -165,7 +164,7 @@ func (d *DB) ProfileByID(id int64) (*LLMProfile, error) {
 // active profile first, then every other usable profile that isn't excluded, by
 // priority DESC (id ASC to stay stable). Profiles without an api key can't serve
 // a request — except Ollama ('ollama'), which is a keyless local server, and
-// 'claude-oauth', whose token may be the server's — so they never enter
+// 'claude-oauth', which reports a missing token itself — so they never enter
 // the chain. The ordering IS the policy — callers walk the slice front to back.
 func (d *DB) PoolProfiles() ([]*LLMProfile, error) {
 	rows, err := d.Query(`SELECT ` + profileColsKey + ` FROM llm_profiles
@@ -200,16 +199,13 @@ func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
 	// through ConfigFrom trims, so store the trimmed form or the raw value
 	// leaks into paths that assign it directly (the llm/test fallback).
 	p.APIKey = strings.TrimSpace(p.APIKey)
-	clearKey := false
 	if p.Format == "claude-oauth" {
-		// The key is the profile's setup-token (optional: the server's is the
-		// fallback); a blank one keeps the saved token unless ClearAPIKey. No
-		// endpoint is stored, and the Claude CLI makes the requests, so no session
+		// The key is the profile's setup-token; a blank one keeps the saved
+		// token, as for any key. No endpoint is stored, and the Claude CLI makes the requests, so no session
 		// header or cache-key setting applies either.
 		p.BaseURL = ""
 		p.SessionHeaderKey = ""
 		p.Options = llmpolicy.Options{SessionHeaderMode: llmpolicy.Off, SessionRecoveryMode: llmpolicy.Off, PromptCacheKeyMode: llmpolicy.Off}
-		clearKey = p.ClearAPIKey && p.APIKey == ""
 	}
 	hint := p.APIKeyHint
 	if len(p.APIKey) >= 4 {
@@ -250,9 +246,9 @@ VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$
 		return id, err
 	}
 	if p.APIKey == "" {
-		_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=CASE WHEN $30 OR ($2='claude-oauth' AND format <> $2) OR ($2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3)) THEN '' ELSE api_key END,api_key_hint=CASE WHEN $30 OR ($2='claude-oauth' AND format <> $2) OR ($2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3)) THEN '' ELSE api_key_hint END,rate_per_second=$6,rate_per_minute=$7,context_window_k=$8,reasoning_effort=$9,priority=$10,pool_exclude=$11,thinking_type=$12,streaming=$13,max_tokens=$14,max_tokens_field=$15,session_header_key=$16,retry_connect_attempts=$17,retry_connect_interval_ms=$18,retry_empty_attempts=$19,retry_empty_interval_ms=$20,retry_stream_attempts=$21,retry_stream_interval_ms=$22,user_agent=$23,custom_headers=CASE WHEN $25 THEN $26 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END,session_header_mode=$27,session_recovery_mode=$28,prompt_cache_key_mode=$29 WHERE id=$24`,
+		_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=CASE WHEN ($2='claude-oauth' AND format <> $2) OR ($2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3)) THEN '' ELSE api_key END,api_key_hint=CASE WHEN ($2='claude-oauth' AND format <> $2) OR ($2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3)) THEN '' ELSE api_key_hint END,rate_per_second=$6,rate_per_minute=$7,context_window_k=$8,reasoning_effort=$9,priority=$10,pool_exclude=$11,thinking_type=$12,streaming=$13,max_tokens=$14,max_tokens_field=$15,session_header_key=$16,retry_connect_attempts=$17,retry_connect_interval_ms=$18,retry_empty_attempts=$19,retry_empty_interval_ms=$20,retry_stream_attempts=$21,retry_stream_interval_ms=$22,user_agent=$23,custom_headers=CASE WHEN $25 THEN $26 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END,session_header_mode=$27,session_recovery_mode=$28,prompt_cache_key_mode=$29 WHERE id=$24`,
 			p.Name, p.Format, p.BaseURL, proxy, p.Model, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
-			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, p.ID, replaceHeaders, headerValue, p.SessionHeaderMode, p.SessionRecoveryMode, p.PromptCacheKeyMode, clearKey)
+			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, p.ID, replaceHeaders, headerValue, p.SessionHeaderMode, p.SessionRecoveryMode, p.PromptCacheKeyMode)
 		if err == nil {
 			_, err = d.saveProfilePrices(p.ID, p)
 		}

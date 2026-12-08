@@ -100,17 +100,8 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "CLAUDE_CODE_OAUTH_TOKEN") {
 		t.Fatalf("proxy change with a saved token: HTTP %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128", "clear_api_key": true}); rec.Code != http.StatusOK {
-		t.Fatalf("remove the token: HTTP %d %s", rec.Code, rec.Body.String())
-	}
-	if p := load(); p.APIKey != "" || p.Proxy != "http://1.1.1.1:3128" {
-		t.Fatal("clear_api_key must remove the token")
-	}
-	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128", "api_key": claudeTestToken}); rec.Code != http.StatusOK {
-		t.Fatalf("token again: HTTP %d", rec.Code)
-	}
-	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128", "api_key": claudeTestToken + "2", "clear_api_key": true}); rec.Code != http.StatusOK || load().APIKey != claudeTestToken+"2" {
-		t.Fatalf("a new token wins over clear_api_key: HTTP %d", rec.Code)
+	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128", "api_key": claudeTestToken + "2"}); rec.Code != http.StatusOK || load().APIKey != claudeTestToken+"2" || load().Proxy != "http://1.1.1.1:3128" {
+		t.Fatalf("a new token with the new proxy: HTTP %d", rec.Code)
 	}
 	body, _ := json.Marshal(map[string]any{"id": id, "name": "t-claude-oauth-server", "format": "anthropic", "model": "claude-test", "proxy": "http://1.1.1.1:3128"})
 	rec = httptest.NewRecorder()
@@ -201,18 +192,15 @@ func TestClaudeOAuthModelList(t *testing.T) {
 	if out := list(map[string]any{"profile_id": id, "proxy": "http://8.8.8.8:3128"}); out["ok"] != false || len(asked) != 2 || !strings.Contains(out["error"].(string), "only sent over the proxy") {
 		t.Fatalf("changed proxy: %v asked=%d", out, len(asked))
 	}
-	if out := list(map[string]any{}); out["ok"] != true || asked[2] != (ask{"", ""}) {
-		t.Fatalf("server token: ok=%v", out["ok"])
+	if out := list(map[string]any{}); out["ok"] != false || out["error"] != agent.ClaudeTokenMessage || len(asked) != 2 {
+		t.Fatalf("no token: %v asked=%d", out, len(asked))
 	}
 	fail = &agent.ClaudeAuthError{}
-	if out := list(map[string]any{"api_key": "sk-ant-oat01-BAD-TESTONLY"}); out["ok"] != false || !strings.Contains(out["error"].(string), "rejected the token (401)") {
+	if out := list(map[string]any{"api_key": "sk-ant-oat01-BAD-TESTONLY"}); out["ok"] != false || out["error"] != agent.ClaudeTokenMessage {
 		t.Fatalf("rejected token: %v", out)
 	}
-	if out := list(map[string]any{}); out["ok"] != false || !strings.Contains(out["error"].(string), "no usable Claude token (401)") {
-		t.Fatalf("no server token: %v", out)
-	}
 	fail = errors.New("claude-oauth: Node.js not found (node); install Node 22")
-	if out := list(map[string]any{}); out["ok"] != false || !strings.Contains(out["error"].(string), "Node.js not found") {
+	if out := list(map[string]any{"api_key": "sk-ant-oat01-NODE-TESTONLY"}); out["ok"] != false || !strings.Contains(out["error"].(string), "Node.js not found") {
 		t.Fatalf("missing Node: %v", out)
 	}
 	body, _ := json.Marshal(map[string]any{"provider": "claude-oauth", "model": "sonnet", "profile_id": id, "proxy": "http://8.8.8.8:3128"})
@@ -270,11 +258,11 @@ func TestClaudeOAuthModelListPrefersAPIModels(t *testing.T) {
 		t.Fatalf("empty API list: %v sdk=%d", out, sdkCalls)
 	}
 	apiErr = &agent.ClaudeAuthError{}
-	if out := list(); out["ok"] != false || !strings.Contains(out["error"].(string), "rejected the token (401)") || sdkCalls != 2 {
+	if out := list(); out["ok"] != false || out["error"] != agent.ClaudeTokenMessage || sdkCalls != 2 {
 		t.Fatalf("API auth failure: %v sdk=%d", out, sdkCalls)
 	}
 	apiErr, sdkErr = errors.New("unavailable"), &agent.ClaudeAuthError{}
-	if out := list(); out["ok"] != false || !strings.Contains(out["error"].(string), "rejected the token (401)") || sdkCalls != 3 {
+	if out := list(); out["ok"] != false || out["error"] != agent.ClaudeTokenMessage || sdkCalls != 3 {
 		t.Fatalf("Claude Code auth failure: %v sdk=%d", out, sdkCalls)
 	}
 }

@@ -2882,13 +2882,12 @@
   "The usage endpoint is rate-limited.": "Le point de terminaison d'utilisation est limité en débit.",
   "The usage endpoint returned an error.": "Le point de terminaison d'utilisation a renvoyé une erreur.",
   "Could not reach the usage endpoint.": "Impossible de joindre le point de terminaison d'utilisation.",
-  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.": "Aucun jeton enregistré : ce profil utilise le CLAUDE_CODE_OAUTH_TOKEN du serveur. Sans lui, il échoue.",
-  "Remove the saved token and use the server's token": "Supprimer le jeton enregistré et utiliser le jeton du serveur",
-  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.": "Exécutez <b>claude setup-token</b> sur une machine dotée d'un navigateur et collez le jeton ici ; il est stocké chiffré comme une clé d'API. Laissé vide, c'est le CLAUDE_CODE_OAUTH_TOKEN du serveur qui est utilisé. Aucune clé d'API ni URL de base n'est utilisée.",
   "Save and resume now": "Enregistrer et reprendre maintenant",
-  "Server token": "Jeton du serveur",
   "Subscription limit · resumes {time}": "Limite de l'abonnement · reprise le {time}",
   "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "La liste reprend les modèles que l'API Models d'Anthropic renvoie pour ce jeton, ou la liste de Claude Code si cette requête échoue ; vous pouvez aussi saisir n'importe quel identifiant de modèle complet.",
   "Waiting for the Claude subscription to reset": "En attente de la réinitialisation de l'abonnement Claude",
-  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Le travail s'est arrêté à un point propre et reprendra de lui-même le {time} ; aucun autre profil LLM n'est utilisé. Enregistrer le relance maintenant : si l'abonnement est toujours à sa limite, la tâche attend de nouveau."
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Le travail s'est arrêté à un point propre et reprendra de lui-même le {time} ; aucun autre profil LLM n'est utilisé. Enregistrer le relance maintenant : si l'abonnement est toujours à sa limite, la tâche attend de nouveau.",
+  "No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.": "Aucun jeton enregistré : ce profil ne peut pas être appelé tant qu'aucun CLAUDE_CODE_OAUTH_TOKEN n'est enregistré.",
+  "No token configured": "Aucun jeton configuré",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Exécutez <b>claude setup-token</b> sur une machine dotée d'un navigateur et collez le jeton ici ; il est stocké chiffré comme une clé d'API. Aucune clé d'API ni URL de base n'est utilisée."
 }

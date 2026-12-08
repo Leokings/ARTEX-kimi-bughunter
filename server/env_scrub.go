@@ -10,9 +10,8 @@ import "os"
 // can carry credentials in their userinfo (http://user:pass@proxy:3128). The archive
 // store also captures ARTEX_ARCHIVE_S3_* credentials during New, before the scrub,
 // so the client can use them without passing them to agent child processes.
-// CLAUDE_CODE_OAUTH_TOKEN, the Claude subscription login of the claude-oauth
-// format, is captured by agent.CaptureClaudeOAuthToken right before the scrub and
-// handed only to the sidecar's environment when it is started.
+// CLAUDE_CODE_OAUTH_TOKEN is scrubbed too: claude-oauth profiles carry their own
+// token, and no child process of the server may inherit a Claude login.
 //
 // Without that override the AWS SDK's default chain reads the AWS_* names below
 // while the store is built (LoadDefaultConfig) and keeps what it needs: the static

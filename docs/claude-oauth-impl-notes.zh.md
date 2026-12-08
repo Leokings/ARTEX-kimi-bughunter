@@ -19,7 +19,7 @@
 | `agent/claude_bridge_refusal.go`（新）、`claude_bridge.go`、`claude_bridge_process.go`；sidecar `src/session.ts`、`errors.ts`、`env.ts`、`protocol.ts`、`PROTOCOL.md` | safeguard 拦截后换到 refusal fallback 模型（设计文档第 7.1 节），协议升到 v3。server 侧没改代码：任务路由和 worker 的 model_error 重跑本来就会重试这种错误，只加了一个测试（`server/task_llm_wait_test.go`） |
 | `web/…/system/llm/page.tsx` 等 | LLM Profiles 页新增"Claude OAuth"格式（含只写的 CLAUDE_CODE_OAUTH_TOKEN 字段和 Models API 模型列表），隐藏不适用的字段；类型定义同步 |
 | `Dockerfile` | 新增 `claude-bridge` 构建阶段编译 TS；运行阶段装生产依赖和对应平台的 Claude Code 二进制，删掉 musl 版，并在构建时跑一次 `--version` 确认能用 |
-| `docker-compose*.yml`、`.env.example` | 透传 `CLAUDE_CODE_OAUTH_TOKEN` |
+| `docker-compose*.yml`、`.env.example` | 不传 `CLAUDE_CODE_OAUTH_TOKEN`：token 只存在 profile 里 |
 | `README.md`、`docs/claude-oauth.md` | 使用说明 |
 
 profile 字段的映射：Thinking *Enabled* → adaptive + summarized，*Disabled* → 关；reasoning effort → SDK effort（`low`/`medium`/`high`/`xhigh`/`max`，留空默认 `high`）；模型留空默认 `opus`（CLI 的别名，指最新的 Opus），所有角色都一样，profile 里显式填的值优先；max tokens → `CLAUDE_CODE_MAX_OUTPUT_TOKENS`（开会话时生效）；代理只接受 `http://` / `https://`。
@@ -50,7 +50,7 @@ Go 单测用假 sidecar 覆盖：纯文本轮、工具轮加续接、多工具�
 - sidecar `npm test`：30 个全过；`npm run build` 已重新生成 `dist/`
 - `web` 下 `tsc --noEmit`：无错误；`npm run test:i18n`：11 个全过
 
-前期 spike（`sidecar/claude-bridge/spike/`）保留了 6 组探测脚本（脚本把样本写到 `spike/samples/`；样本里有本机路径、会话 id 和账号的连接器列表，所以不入库），探的是：登录方式与 API key 的优先级、容器里无登录 / 假 token 的表现、handler 长时间挂起（最长 12 分钟）、并行与串行工具调用、原始 JSON Schema 下发、连接器、中断、请求体抓取、流事件（含 summarized thinking）、各种超时。
+前期 spike 用 6 组探测脚本（脚本和样本都不在仓库里），探的是：登录方式与 API key 的优先级、容器里无登录 / 假 token 的表现、handler 长时间挂起（最长 12 分钟）、并行与串行工具调用、原始 JSON Schema 下发、连接器、中断、请求体抓取、流事件（含 summarized thinking）、各种超时。
 
 ### 2.1 订阅额度部分的测试
 
@@ -63,7 +63,7 @@ Go 单测用假 sidecar 覆盖：纯文本轮、工具轮加续接、多工具�
 ### 2.2 refusal fallback 的测试
 
 - sidecar（`session.test.ts` 新增 5 个）：`message_delta` 带 `stop_reason: "refusal"` 时发且只发一次 `turn_error` `refusal`，带类别、无状态码，refusal 的 `message_delta` 和 `message_stop` 不转发，说明文字只进日志且擦过；后面跟着的 `model_refusal_no_fallback`、错误帧、result 不重复上报；只有 `model_refusal_no_fallback` 或只有错误帧时也能识别，畸形类别丢掉；`model_refusal_fallback` 在回合中和空闲时都判失步；会话选项里带两个关闭开关和 `switchModelsOnFlag: false`，继承来的 `CLAUDE_CODE_REFUSAL_FALLBACK_CATCH_ALL` 被去掉。
-- agent（`claude_bridge_refusal_test.go`，真实 provider 加假 sidecar，假 sidecar 新增 `refuse*` 几个指令，只在指定模型上拒）：配置解析和模型比较；还没有内容时就地换（拒在任何事件之前、拒在 `message_start` 之后两种），只有模型变、历史原样重放、切换和重建日志、被拒会话的关闭日志；有内容之后拒：错误带标记、文字和 server 测试用的完全一致、无状态码、不像配额，重发落在 `claude-opus-5`，之后续接和因工具集变化的重建都留在 `claude-opus-5`，关闭日志 `demoted=true`，同一 provider 的其它 key 不受影响；已经在 fallback 模型上（profile 就是它，或刚换过去又被拒）不再换、不循环；`off` 时不换不记；没有 session id 的调用只在当次就地换；本地故障重试和换模型两种预算互不占用（两种先后顺序都测）；空闲回收后回到 profile 的模型；放进挂着付费成员的 `llmpool.Pool`（就地换成功、有内容后上抛、换过去又被拒、`off`）都不切到付费成员、熔断器不动。
+- agent（`claude_bridge_refusal_test.go`，真实 provider 加假 sidecar，假 sidecar 新增 `refuse*` 几个指令，只在指定模型上拒）：模型比较；还没有内容时就地换（拒在任何事件之前、拒在 `message_start` 之后两种），只有模型变、历史原样重放、切换和重建日志、被拒会话的关闭日志；有内容之后拒：错误带标记、文字和 server 测试用的完全一致、无状态码、不像配额，重发落在 `claude-opus-5`，之后续接和因工具集变化的重建都留在 `claude-opus-5`，关闭日志 `demoted=true`，同一 provider 的其它 key 不受影响；已经在 fallback 模型上（profile 就是它，或刚换过去又被拒）不再换、不循环；没有 session id 的调用只在当次就地换；本地故障重试和换模型两种预算互不占用（两种先后顺序都测）；空闲回收后回到 profile 的模型；放进挂着付费成员的 `llmpool.Pool`（就地换成功、有内容后上抛、换过去又被拒）都不切到付费成员、熔断器不动。
 - server（`task_llm_wait_test.go` 新增 1 个）：同样文字的带标记错误，任务路由在只吐过 `message_start` 时做同 provider 重试并拿到回答，已提交输出时原样上抛，且 `retryableWorkerModelError` 为真（worker 会重跑）；链不推进。
 
 这一轮的验证结果（Windows 主机，没有 Postgres）：
@@ -85,7 +85,7 @@ CLI 自带的 refusal 处理怎么关，是读 SDK 0.3.337 的 `sdk.d.ts`（`SDK
 
 **坑 1：agent 自己的 shell 不是你的沙箱。** 对方的 Claude Code 等不到结果时直接在工作站上跑了 `nslookup` 和证书透明度查询，绕过了 scope gate、审批、噪声控制和证据采集，平台完全看不见。这是全文最重要的一条。
 
-我们的现状：`tools: []` 关掉了全部内置工具，`allowedTools` 只列 `mcp__artex__*`，`settingSources: []`，`strictMcpConfig: true`，账号连接器也挡掉了。spike 里抓过实际发给 API 的请求（`spike/src/05-extras.ts` 的 hardened 请求抓取），工具列表里只有 `mcp__artex__noop`，模型手里确实没有 shell。
+我们的现状：`tools: []` 关掉了全部内置工具，`allowedTools` 只列 `mcp__artex__*`，`settingSources: []`，`strictMcpConfig: true`，账号连接器也挡掉了。spike 里抓过实际发给 API 的请求（hardened 请求抓取），工具列表里只有 `mcp__artex__noop`，模型手里确实没有 shell。
 
 原来缺第二道保险和回归检查，全靠 `tools: []` 一个开关。现在已补上：
 
@@ -95,7 +95,7 @@ CLI 自带的 refusal 处理怎么关，是读 SDK 0.3.337 的 `sdk.d.ts`（`SDK
 
 **坑 2：模型猜工具参数。** 对方没把 schema 给模型，模型猜错字段名，被 ARTEX 以"不在范围内"拒掉，模型随后编了一个听起来合理但错误的结论。我们的 schema 是原样下发的，不存在这个问题，不需要改。
 
-**坑 3：看不到结果就开始总结。** 对方因为调用是事后执行的，模型拿到占位符后直接写了"什么都没做"的事实。一次运行 244 条真实命令，另一次是 0。我们的 handler 挂起到真实结果返回，模型的时间观和编排器一致。相关的风险点是工具跑得久时 CLI 自己超时往下走——spike `06-timeouts` 验证过 5 秒超时会导致这种情况，所以 server 超时设成了 Node 定时器的最大值，并且有失步检测兜底。不需要改。
+**坑 3：看不到结果就开始总结。** 对方因为调用是事后执行的，模型拿到占位符后直接写了"什么都没做"的事实。一次运行 244 条真实命令，另一次是 0。我们的 handler 挂起到真实结果返回，模型的时间观和编排器一致。相关的风险点是工具跑得久时 CLI 自己超时往下走——spike 的超时脚本验证过 5 秒超时会导致这种情况，所以 server 超时设成了 Node 定时器的最大值，并且有失步检测兜底。不需要改。
 
 **坑 4：原生 API 白送的那些管道。** 调用 ID 唯一、结果和调用对应、去重，我们都由原生 tool use 保证。对方还踩到 70 KB 的 planner 提示词超出 Windows 约 32K 的命令行长度限制。我查了 SDK 0.3.337 的打包代码，里面没有 `--system-prompt` 参数，`systemPrompt` 是放在初始化控制消息里走 stdin 的，所以这条不影响我们。live 测试已加一条约 120 KB system prompt 的用例（口令放在最末尾，模型答对才算收到全部内容），还没在 Windows 上实跑。
 

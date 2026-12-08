@@ -94,7 +94,8 @@ func TestClaudeQuotaHoldLifecycle(t *testing.T) {
 func TestClaudeSubscriptionHoldSeedAndRelease(t *testing.T) {
 	token := ClaudeCredentialKey("sk-ant-oat01-SEED-TESTONLY")
 	q := sharedBridgeHost().quotas.of(token)
-	login := sharedBridgeHost().quotas.of("")
+	other := ClaudeCredentialKey("sk-ant-oat01-SEED-OTHER-TESTONLY")
+	login := sharedBridgeHost().quotas.of(other)
 	t.Cleanup(q.release)
 	t.Cleanup(login.release)
 	until := time.Now().Add(time.Hour)
@@ -103,13 +104,13 @@ func TestClaudeSubscriptionHoldSeedAndRelease(t *testing.T) {
 	if h == nil || h.Reason != ClaudeQuotaManual || !h.Until.Equal(until) || h.LimitType != "seven_day" || !IsQuotaExhaustedMessage(h.Error()) || h.Credential != token {
 		t.Fatalf("seeded hold %+v", h)
 	}
-	if ClaudeSubscriptionHold("") != nil || ClaudeSubscriptionHold(ClaudeCredentialKey("sk-ant-oat01-OTHER-TESTONLY")) != nil {
+	if ClaudeSubscriptionHold(other) != nil || ClaudeSubscriptionHold(ClaudeCredentialKey("sk-ant-oat01-OTHER-TESTONLY")) != nil {
 		t.Fatal("seeding one login held another")
 	}
 	if ClaudeSubscriptionHold(token) == nil {
 		t.Fatal("ClaudeSubscriptionHold does not report the seeded hold")
 	}
-	HoldClaudeSubscription("", until, "")
+	HoldClaudeSubscription(other, until, "")
 	ReleaseClaudeSubscription(token)
 	if q.check(time.Now()) != nil {
 		t.Fatal("release left the hold")
@@ -123,21 +124,12 @@ func TestClaudeSubscriptionHoldSeedAndRelease(t *testing.T) {
 	}
 }
 
-func TestClaudeQuotaStopFromEnv(t *testing.T) {
-	for raw, want := range map[string]float64{"": 0.9, "0.8": 0.8, "95": 0.95, "85%": 0.85, "1": 1, "100": 1, "abc": 0.9, "0": 0.9, "-3": 0.9, "150": 0.9} {
-		t.Setenv("ARTEX_CLAUDE_BRIDGE_QUOTA_STOP", raw)
-		if got := claudeQuotaStopFromEnv(); got != want {
-			t.Fatalf("%q: got %v want %v", raw, got, want)
-		}
-	}
-}
-
 // A credential key names a login without revealing its token.
 func TestClaudeCredentialKey(t *testing.T) {
 	const tok = "sk-ant-oat01-KEY-TESTONLY"
 	k := ClaudeCredentialKey(tok)
-	if ClaudeCredentialKey("") != "login" || ClaudeCredentialKey("  ") != "login" {
-		t.Fatal("no profile token is the server's token")
+	if ClaudeCredentialKey("") != "" || ClaudeCredentialKey("  ") != "" {
+		t.Fatal("no token has no credential key")
 	}
 	if k != ClaudeCredentialKey(" "+tok+" ") || k == ClaudeCredentialKey(tok+"x") || !strings.HasPrefix(k, "token:") || len(k) != len("token:")+16 {
 		t.Fatalf("key %q", k)
@@ -157,7 +149,7 @@ func TestClaudeBridgeHoldsArePerLogin(t *testing.T) {
 		}
 		return p
 	}
-	a, b, server := mk("sk-ant-oat01-ACCOUNT-A-TESTONLY"), mk("sk-ant-oat01-ACCOUNT-B-TESTONLY"), mk("")
+	a, b, c3 := mk("sk-ant-oat01-ACCOUNT-A-TESTONLY"), mk("sk-ant-oat01-ACCOUNT-B-TESTONLY"), mk("sk-ant-oat01-ACCOUNT-C-TESTONLY")
 	tools := []llm.ToolSchema{bridgeLookupTool}
 	call := func(p *claudeBridgeProvider, key, directive string) error {
 		_, _, _, err := bridgeCall(transcript.WithSessionID(context.Background(), key), p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText(directive)}, Tools: tools})
@@ -177,8 +169,8 @@ func TestClaudeBridgeHoldsArePerLogin(t *testing.T) {
 	if err := call(b, "exp1-worker-pb", "say:b runs"); err != nil {
 		t.Fatalf("B is another account: %v", err)
 	}
-	if err := call(server, "exp1-worker-ps", "say:server runs"); err != nil {
-		t.Fatalf("the server login is another account: %v", err)
+	if err := call(c3, "exp1-worker-ps", "say:c runs"); err != nil {
+		t.Fatalf("C is another account: %v", err)
 	}
 	if err := call(b, "exp1-worker-pb2", "warn:0.95"); err != nil {
 		t.Fatalf("the running turn finishes: %v", err)
@@ -186,10 +178,10 @@ func TestClaudeBridgeHoldsArePerLogin(t *testing.T) {
 	if _, held := ClaudeQuotaFrom(call(b, "exp1-worker-pb3", "say:next")); !held {
 		t.Fatal("B's rate-limit report did not hold B")
 	}
-	if err := call(server, "exp1-worker-ps2", "say:still runs"); err != nil {
-		t.Fatalf("B's report held the server login: %v", err)
+	if err := call(c3, "exp1-worker-ps2", "say:still runs"); err != nil {
+		t.Fatalf("B's report held C: %v", err)
 	}
-	if h.quotas.of(a.credential).check(time.Now()) == nil || h.quotas.of(b.credential).check(time.Now()) == nil || h.quotas.of("").check(time.Now()) != nil {
+	if h.quotas.of(a.credential).check(time.Now()) == nil || h.quotas.of(b.credential).check(time.Now()) == nil || h.quotas.of(c3.credential).check(time.Now()) != nil {
 		t.Fatal("holds are not per login")
 	}
 }
@@ -243,7 +235,7 @@ func TestClaudeBridgeNearLimitAndExtraUsageStopNewTurns(t *testing.T) {
 			if !ok || qe.Reason != c.reason {
 				t.Fatalf("next turn: %v", err)
 			}
-			if c.reason == ClaudeQuotaNearLimit && (qe.Used != 0.93 || qe.Stop != defaultClaudeQuotaStop || !strings.Contains(err.Error(), "93% of the seven_day window")) {
+			if c.reason == ClaudeQuotaNearLimit && (qe.Used != 0.93 || qe.Stop != claudeQuotaStop || !strings.Contains(err.Error(), "93% of the seven_day window")) {
 				t.Fatalf("near-limit detail: %v", err)
 			}
 			if got := commandTypes(fakeBridgeCommands(t, logPath)); got != "open" {
@@ -266,7 +258,7 @@ func TestClaudeBridgeNearLimitAndExtraUsageStopNewTurns(t *testing.T) {
 
 func TestClaudeOAuthDefaultsToOpusHighEffort(t *testing.T) {
 	h, logPath := newFakeBridgeHost(t, time.Hour)
-	c := ConfigFrom("claude-oauth", "", "", "", "")
+	c := ConfigFrom("claude-oauth", "", "", fakeProfileToken, "")
 	if c.Model != "opus" {
 		t.Fatalf("default model %q", c.Model)
 	}
@@ -292,11 +284,12 @@ func TestClaudeOAuthDefaultsToOpusHighEffort(t *testing.T) {
 	if pz, _ := newClaudeBridgeProvider(Config{Format: FormatClaudeOAuth}, h); pz.model != defaultClaudeOAuthModel || pz.effort != defaultClaudeOAuthEffort {
 		t.Fatalf("zero config: %q %q", pz.model, pz.effort)
 	}
+	// claude-oauth has no env-only setup: the token lives in a saved profile.
 	t.Setenv("ARTEX_LLM_PROVIDER", "claude-oauth")
 	t.Setenv("ARTEX_LLM_MODEL", "")
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	if env, ok := FromEnv(); !ok || env.Model != "opus" {
-		t.Fatalf("env-only setup %+v %v", env, ok)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api03-not-used")
+	if env, ok := FromEnv(); ok {
+		t.Fatalf("env-only setup %+v", env)
 	}
 }
 

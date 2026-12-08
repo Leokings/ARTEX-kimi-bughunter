@@ -89,8 +89,6 @@ func TestListClaudeAPIModelsFailure(t *testing.T) {
 	})
 	t.Run("no token", func(t *testing.T) {
 		t.Setenv(claudeOAuthTokenEnv, "")
-		prev := capturedClaudeToken.Swap(nil)
-		t.Cleanup(func() { capturedClaudeToken.Store(prev) })
 		called := false
 		fakeModelsAPI(t, func(http.ResponseWriter, *http.Request) { called = true })
 		if _, err := ListClaudeAPIModels(t.Context(), http.DefaultClient, ""); !IsClaudeAuthError(err) || called {

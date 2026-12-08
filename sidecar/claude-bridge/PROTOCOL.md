@@ -26,8 +26,8 @@ sidecar inherited (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, base URLs, ...) is removed from the CLI's environment,
 and every CLI runs with a private config directory
 (`CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`, created empty
-with mode 0700 at startup and removed on exit). Choosing the token (the profile's, else the server's
-`CLAUDE_CODE_OAUTH_TOKEN`) is the host's job.
+with mode 0700 at startup and removed on exit). The host sends the token saved in the
+profile; it has no other.
 
 A **session** is one Agent SDK `query()` (one Claude Code CLI process). Its id
 is chosen by the host and is unique per sidecar process. A **turn** is one host

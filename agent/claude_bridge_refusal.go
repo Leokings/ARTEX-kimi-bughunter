@@ -3,7 +3,6 @@ package agent
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -20,24 +19,8 @@ import (
 // other profile, pool member or chain entry is involved, and the error stays
 // pinned to the profile like every bridge error.
 
-const (
-	claudeRefusalFallbackEnv     = "ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK"
-	defaultClaudeRefusalFallback = "claude-opus-5"
-)
-
-// claudeRefusalFallbackFromEnv is the refusal fallback model: the variable's
-// value, claude-opus-5 when it is unset or empty, and "" (the feature is off)
-// for "off".
-func claudeRefusalFallbackFromEnv() string {
-	v := strings.TrimSpace(os.Getenv(claudeRefusalFallbackEnv))
-	switch {
-	case v == "":
-		return defaultClaudeRefusalFallback
-	case strings.EqualFold(v, "off"):
-		return ""
-	}
-	return v
-}
+// claudeRefusalFallback is the model a refused conversation moves to.
+const claudeRefusalFallback = "claude-opus-5"
 
 var bridgeModelDateSuffix = regexp.MustCompile(`-\d{8}$`)
 
@@ -127,11 +110,8 @@ func (p *claudeBridgeProvider) callModel(key, override string) string {
 // its later calls (stickiness), including when this call can no longer retry
 // and returns the error for the upper layers to reissue.
 func (p *claudeBridgeProvider) onRefusal(key, current string, re *bridgeRefusalError, inPlace bool) (to, why string) {
-	target := p.refusalFallback
+	target := claudeRefusalFallback
 	switch {
-	case target == "":
-		re.note = "no refusal fallback: " + claudeRefusalFallbackEnv + "=off"
-		return "", ""
 	case sameBridgeModel(current, target):
 		re.note = "already on the refusal fallback model " + target
 		return "", ""

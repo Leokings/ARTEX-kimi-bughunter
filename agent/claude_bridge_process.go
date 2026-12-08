@@ -32,89 +32,58 @@ type bridgeLaunch struct {
 }
 
 const (
-	defaultBridgeIdle        = 30 * time.Minute
-	defaultBridgeMaxSessions = 16
-	bridgeReadyTimeout       = 30 * time.Second
-	bridgeRestartBackoff     = 5 * time.Second
+	// bridgeIdle closes sessions idle that long, and stops a sidecar that has
+	// had no session and no call for that long.
+	bridgeIdle = 30 * time.Minute
+	// bridgeMaxSessions caps live sessions; the least recently used idle one
+	// is closed beyond it.
+	bridgeMaxSessions    = 16
+	bridgeReadyTimeout   = 30 * time.Second
+	bridgeRestartBackoff = 5 * time.Second
 )
 
-// defaultBridgeLaunch resolves the sidecar from the environment:
-//
-//	ARTEX_CLAUDE_BRIDGE_NODE  node executable (default: node on PATH)
-//	ARTEX_CLAUDE_BRIDGE_DIR   the built package (default: claude-bridge or
-//	                          sidecar/claude-bridge next to the binary, then
-//	                          sidecar/claude-bridge under the working directory
-//	                          or its parent, i.e. a source checkout)
-//
-// The package must have been built: dist/main.js is what runs. The sidecar gets
-// no Claude credential from its environment: every open and models command
-// carries the token (resolveClaudeToken).
+// Tests point these at a fake sidecar.
+var (
+	bridgeNode      = "node"
+	bridgeDirLookup = findBridgeDir
+)
+
+// defaultBridgeLaunch starts `node dist/main.js` (node from PATH) in the
+// sidecar package findBridgeDir finds. The package must have been built. The
+// sidecar gets no Claude credential from its environment: every open and
+// models command carries the token (resolveClaudeToken).
 func defaultBridgeLaunch() (bridgeLaunch, error) {
-	node := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_NODE"))
-	if node == "" {
-		node = "node"
-	}
-	nodePath, err := exec.LookPath(node)
+	nodePath, err := exec.LookPath(bridgeNode)
 	if err != nil {
-		return bridgeLaunch{}, fmt.Errorf("claude-oauth: Node.js not found (%s); install Node 22 or set ARTEX_CLAUDE_BRIDGE_NODE", node)
+		return bridgeLaunch{}, fmt.Errorf("claude-oauth: Node.js not found (%s); install Node 22", bridgeNode)
 	}
-	dir, err := findBridgeDir()
+	dir, err := bridgeDirLookup()
 	if err != nil {
 		return bridgeLaunch{}, err
 	}
 	return bridgeLaunch{Command: nodePath, Args: []string{filepath.Join(dir, "dist", "main.js")}, Env: bridgeChildEnv(os.Environ())}, nil
 }
 
-// claudeOAuthTokenEnv is the server's `claude setup-token` token, used by
-// claude-oauth profiles that have none of their own.
+// claudeOAuthTokenEnv is the variable the Claude CLI reads its token from. The
+// sidecar sets it per session from the profile; an inherited one is stripped
+// everywhere (bridgeChildEnv, the sidecar's sdkEnv, the server's secret scrub).
 const claudeOAuthTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
 
-// capturedClaudeToken is CLAUDE_CODE_OAUTH_TOKEN as the server found it at
-// startup, before it scrubbed its environment; nil when nothing was captured.
-var capturedClaudeToken atomic.Pointer[string]
-
-// CaptureClaudeOAuthToken keeps CLAUDE_CODE_OAUTH_TOKEN in memory for
-// claude-oauth calls. The server calls it right before it removes its startup
-// secrets from the process environment: calls (and profiles created in the UI)
-// come long after the scrub. A variable that is not set is not captured, and
-// claudeServerToken then reads the environment as it is.
-func CaptureClaudeOAuthToken() {
-	if v, ok := os.LookupEnv(claudeOAuthTokenEnv); ok {
-		capturedClaudeToken.Store(&v)
-	}
-}
-
-// claudeServerToken is the server's CLAUDE_CODE_OAUTH_TOKEN: the captured
-// value, else the environment's; "" when there is none.
-func claudeServerToken() string {
-	if tok := capturedClaudeToken.Load(); tok != nil {
-		return strings.TrimSpace(*tok)
-	}
-	return strings.TrimSpace(os.Getenv(claudeOAuthTokenEnv))
-}
-
-const errNoClaudeToken = "claude-oauth: status 401: no Claude token: paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field, or set CLAUDE_CODE_OAUTH_TOKEN for the server"
-
-// resolveClaudeToken picks the token a call runs on: the profile's, else the
-// server's. Without either the call fails with a 401 before the sidecar starts;
-// there is no fallback to a login of the machine.
+// resolveClaudeToken returns the profile's token. Without one the call fails
+// with a 401 before the sidecar starts: there is no server token and no
+// fallback to a login of the machine.
 func resolveClaudeToken(profileToken string) (string, error) {
 	if tok := strings.TrimSpace(profileToken); tok != "" {
 		return tok, nil
 	}
-	if tok := claudeServerToken(); tok != "" {
-		return tok, nil
-	}
-	return "", &ClaudeAuthError{msg: errNoClaudeToken}
+	return "", &ClaudeAuthError{}
 }
 
+// findBridgeDir looks for the built sidecar package (dist/main.js): claude-bridge
+// or sidecar/claude-bridge next to the binary (the Docker image has
+// /app/claude-bridge), then sidecar/claude-bridge under the working directory
+// or its parent (a source checkout).
 func findBridgeDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_DIR")); dir != "" {
-		if !isFile(filepath.Join(dir, "dist", "main.js")) {
-			return "", fmt.Errorf("claude-oauth: ARTEX_CLAUDE_BRIDGE_DIR has no dist/main.js; run npm ci && npm run build in it")
-		}
-		return dir, nil
-	}
 	var candidates []string
 	if exe, err := os.Executable(); err == nil {
 		d := filepath.Dir(exe)
@@ -128,7 +97,7 @@ func findBridgeDir() (string, error) {
 			return filepath.Clean(c), nil
 		}
 	}
-	return "", errors.New("claude-oauth: sidecar not found; build sidecar/claude-bridge (npm ci && npm run build) or set ARTEX_CLAUDE_BRIDGE_DIR")
+	return "", errors.New("claude-oauth: sidecar not found; build sidecar/claude-bridge (npm ci && npm run build)")
 }
 
 func isFile(p string) bool {
@@ -319,35 +288,20 @@ var (
 // sharedBridgeHost is the process-wide sidecar host used by NewProvider.
 func sharedBridgeHost() *bridgeHost {
 	sharedBridgeOnce.Do(func() {
-		sharedBridge = newBridgeHost(defaultBridgeLaunch, envDuration("ARTEX_CLAUDE_BRIDGE_IDLE", defaultBridgeIdle), envInt("ARTEX_CLAUDE_BRIDGE_MAX_SESSIONS", defaultBridgeMaxSessions))
-		sharedBridge.quotas = newBridgeQuotas(claudeQuotaStopFromEnv())
+		sharedBridge = newBridgeHost(defaultBridgeLaunch, bridgeIdle, bridgeMaxSessions)
 	})
 	return sharedBridge
 }
 
 func newBridgeHost(launch func() (bridgeLaunch, error), idle time.Duration, maxSessions int) *bridgeHost {
 	if idle <= 0 {
-		idle = defaultBridgeIdle
+		idle = bridgeIdle
 	}
 	if maxSessions <= 0 {
-		maxSessions = defaultBridgeMaxSessions
+		maxSessions = bridgeMaxSessions
 	}
-	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quotas: newBridgeQuotas(defaultClaudeQuotaStop),
+	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quotas: newBridgeQuotas(claudeQuotaStop),
 		subs: map[string]*bridgeSub{}, sessions: map[string]*bridgeSession{}, creds: map[string]bridgeCred{}}
-}
-
-func envDuration(name string, def time.Duration) time.Duration {
-	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name))); err == nil && d > 0 {
-		return d
-	}
-	return def
-}
-
-func envInt(name string, def int) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n > 0 {
-		return n
-	}
-	return def
 }
 
 // nextID returns a sidecar-unique id with the given prefix.

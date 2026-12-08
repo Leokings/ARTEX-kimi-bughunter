@@ -32,7 +32,7 @@ import { CLI_BUILTIN_TOOLS, MODEL_PREFIX, SERVER_NAME, ToolNameMap } from "./nam
 import type { BridgeError, BridgeEvent, RateLimitInfo, SessionOptions, TextBlock, ToolResult } from "./protocol.js";
 import { AsyncQueue, canonicalJson, sleep } from "./util.js";
 
-/** _meta key the CLI stamps on tools/call requests (verified by spike/src/03-parallel.ts). */
+/** _meta key the CLI stamps on tools/call requests. */
 export const TOOL_USE_ID_META = "claudecode/toolUseId";
 /** Per-server tool-call timeout: the largest value a Node timer accepts (~24.8 days). */
 export const SERVER_TIMEOUT_MS = 2_147_483_647;

@@ -9,13 +9,12 @@ import (
 	"time"
 )
 
-// The claude-oauth sidecar logs in the way the Claude CLI does: the
-// CLAUDE_CODE_OAUTH_TOKEN captured at startup (`claude setup-token`, the Docker
-// setup) wins, otherwise the CLI uses the machine login it stores in
-// $CLAUDE_CONFIG_DIR/.credentials.json (default ~/.claude/.credentials.json).
-// ClaudeSubscriptionToken resolves the same credential for server-side calls
-// that need it outside the sidecar (the dashboard's usage panel). The token is
-// returned to the caller only; nothing here logs it.
+// The dashboard's usage panel reads usage with a Claude login of this host:
+// CLAUDE_CODE_OAUTH_TOKEN when it is in the environment, otherwise the machine
+// login the Claude CLI stores in $CLAUDE_CONFIG_DIR/.credentials.json (default
+// ~/.claude/.credentials.json). claude-oauth model calls never use either: they
+// run on the token saved in their profile. The token is returned to the caller
+// only; nothing here logs it.
 
 // Credential sources, in ClaudeSubscriptionToken's second result.
 const (
@@ -31,15 +30,10 @@ var (
 	ErrClaudeLoginExpired = errors.New("the Claude CLI login's access token has expired; the claude CLI refreshes it the next time it runs")
 )
 
-// ClaudeSubscriptionToken returns the OAuth access token the claude-oauth
-// sidecar would use, and where it came from.
+// ClaudeSubscriptionToken returns the host's Claude OAuth access token for the
+// usage panel, and where it came from.
 func ClaudeSubscriptionToken(now time.Time) (token, source string, err error) {
-	if tok := capturedClaudeToken.Load(); tok != nil {
-		if v := strings.TrimSpace(*tok); v != "" {
-			return v, ClaudeCredentialEnv, nil
-		}
-	} else if v := strings.TrimSpace(os.Getenv(claudeOAuthTokenEnv)); v != "" {
-		// Not captured (the scrub is off): the variable is still in the environment.
+	if v := strings.TrimSpace(os.Getenv(claudeOAuthTokenEnv)); v != "" {
 		return v, ClaudeCredentialEnv, nil
 	}
 	return claudeMachineLoginToken(claudeCredentialsPath(), now)
@@ -55,7 +49,7 @@ const claudeLoginFileEnv = "ARTEX_CLAUDE_LOGIN_FILE"
 // ClaudeUsageToken returns the token for the subscription's usage endpoint:
 // the login in $ARTEX_CLAUDE_LOGIN_FILE when that file holds one (an expired
 // one is reported, not skipped: the other token could not read usage either),
-// otherwise the sidecar's credential (ClaudeSubscriptionToken).
+// otherwise ClaudeSubscriptionToken.
 func ClaudeUsageToken(now time.Time) (token, source string, err error) {
 	if path := strings.TrimSpace(os.Getenv(claudeLoginFileEnv)); path != "" {
 		tok, src, lerr := claudeMachineLoginToken(path, now)

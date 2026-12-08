@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +27,10 @@ import (
 // (ClaudeCredentialKey) shares it, profiles on other tokens do not.
 
 const (
-	// defaultClaudeQuotaStop is the share of a usage window at which new work
-	// stops: early enough that running turns end before the hard limit, late
-	// enough not to idle on a window with room left.
-	defaultClaudeQuotaStop = 0.9
+	// claudeQuotaStop is the share of a usage window at which new work stops:
+	// early enough that running turns end before the hard limit, late enough
+	// not to idle on a window with room left.
+	claudeQuotaStop = 0.9
 	// claudeQuotaFallbackWait is how long to hold when the reset time is not
 	// known. After it the next call probes the window (a refused call is free).
 	claudeQuotaFallbackWait = 30 * time.Minute
@@ -121,15 +119,12 @@ type bridgeRateLimit struct {
 	OverageStatus      string   `json:"overage_status,omitempty"`
 }
 
-// claudeLoginCredential is the credential key of the server's own token.
-const claudeLoginCredential = "login"
-
 // ClaudeCredentialKey names the login a token belongs to without carrying it:
-// a SHA-256 prefix of the token, or "login" for an empty one (the server's).
+// "token:" and a SHA-256 prefix of the token; "" for no token.
 func ClaudeCredentialKey(token string) string {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return claudeLoginCredential
+		return ""
 	}
 	sum := sha256.Sum256([]byte(token))
 	return "token:" + hex.EncodeToString(sum[:8])
@@ -146,9 +141,9 @@ type bridgeQuota struct {
 
 func newBridgeQuota(stop float64) *bridgeQuota {
 	if !(stop > 0 && stop <= 1) {
-		stop = defaultClaudeQuotaStop
+		stop = claudeQuotaStop
 	}
-	return &bridgeQuota{credential: claudeLoginCredential, stop: stop}
+	return &bridgeQuota{stop: stop}
 }
 
 // bridgeQuotas holds one bridgeQuota per login (credential key).
@@ -164,9 +159,6 @@ func newBridgeQuotas(stop float64) *bridgeQuotas {
 }
 
 func (qs *bridgeQuotas) of(credential string) *bridgeQuota {
-	if credential == "" {
-		credential = claudeLoginCredential
-	}
 	qs.mu.Lock()
 	defer qs.mu.Unlock()
 	q := qs.by[credential]
@@ -176,23 +168,6 @@ func (qs *bridgeQuotas) of(credential string) *bridgeQuota {
 		qs.by[credential] = q
 	}
 	return q
-}
-
-// claudeQuotaStopFromEnv reads ARTEX_CLAUDE_BRIDGE_QUOTA_STOP: a fraction
-// (0.9) or a percentage (90, 90%). Anything else keeps the default.
-func claudeQuotaStopFromEnv() float64 {
-	raw := strings.TrimSuffix(strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_QUOTA_STOP")), "%")
-	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(v) || v <= 0 {
-		return defaultClaudeQuotaStop
-	}
-	if v > 1 {
-		v /= 100
-	}
-	if v > 1 {
-		return defaultClaudeQuotaStop
-	}
-	return v
 }
 
 // check returns the active hold, or nil. An expired hold is dropped.

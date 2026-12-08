@@ -87,9 +87,7 @@ const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 // claude-oauth defaults, mirrored from agent/claude_bridge.go (applied server-side when left empty).
 const CLAUDE_OAUTH_DEFAULT_MODEL = "opus";
 const CLAUDE_OAUTH_DEFAULT_EFFORT = "high";
-const SERVER_LOGIN_HINT = t(
-  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.",
-);
+const NO_TOKEN_HINT = t("No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.");
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
   { value: "low", label: "low" },
@@ -106,11 +104,14 @@ function cooldownText(secs: number) {
 }
 
 // The "healthy or not" badge a profile shows on its card. A profile without a Key cannot send any request at all — say that before the breaker;
-// the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
+// the exception is Ollama, a keyless local server that IS callable without a key (claude-oauth's key is its token). The other states come from the pool's breaker
 // records (with polling off no new records appear, so "healthy" = no known failure).
 type Health = { label: string; cls: string; hint?: string };
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
-  if (!p.api_key_hint && p.format !== "ollama" && p.format !== "claude-oauth") {
+  if (!p.api_key_hint && p.format === "claude-oauth") {
+    return { label: t("No token configured"), cls: "border-muted-foreground/40 text-muted-foreground", hint: NO_TOKEN_HINT };
+  }
+  if (!p.api_key_hint && p.format !== "ollama") {
     return {
       label: t("No Key configured"),
       cls: "border-muted-foreground/40 text-muted-foreground",
@@ -132,11 +133,7 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
       hint: m.last_error,
     };
   }
-  return {
-    label: t("Healthy"),
-    cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
-    hint: p.format === "claude-oauth" && !p.api_key_hint ? SERVER_LOGIN_HINT : undefined,
-  };
+  return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -368,7 +365,6 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
     baseUrl: profile?.base_url ?? "",
     proxy: profile?.proxy ?? "",
     apiKey: "",
-    clearApiKey: false,
     rps: String(profile?.rate_per_second ?? 0),
     rpm: String(profile?.rate_per_minute ?? 0),
     cw: String(profile?.context_window_k ?? 0),
@@ -418,7 +414,6 @@ function ProfileSheet({
     baseUrl,
     proxy,
     apiKey,
-    clearApiKey,
     rps,
     rpm,
     cw,
@@ -443,7 +438,7 @@ function ProfileSheet({
   const testing = state.requests.test.pending;
   const saving = state.requests.save.pending;
   const loadingModels = state.requests.models.pending;
-  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders" | "clearApiKey">>) =>
+  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) =>
     dispatch({ type: "formFieldChanged", patch });
   const formatRef = React.useRef(format);
   formatRef.current = format;
@@ -570,7 +565,6 @@ function ProfileSheet({
         base_url: baseUrl.trim(),
         proxy: proxy.trim(),
         api_key: apiKey,
-        clear_api_key: format === "claude-oauth" && clearApiKey && !apiKey.trim(),
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
@@ -822,20 +816,10 @@ function ProfileSheet({
               <p className="text-muted-foreground text-xs">
                 {rich(
                   t(
-                    "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.",
+                    "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.",
                   ),
                 )}
               </p>
-              {tokenHint && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={clearApiKey}
-                    onChange={(e) => dispatch({ type: "clearTokenChanged", clear: e.target.checked })}
-                  />
-                  {t("Remove the saved token and use the server's token")}
-                </label>
-              )}
             </div>
           ) : (
             <div className="grid gap-2">
@@ -1398,9 +1382,6 @@ export default function LLMPage() {
 
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
                       {p.api_key_hint && <span>{p.api_key_hint}</span>}
-                      {p.format === "claude-oauth" && !p.api_key_hint && (
-                        <span title={SERVER_LOGIN_HINT}>{t("Server token")}</span>
-                      )}
                       <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
                       {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
                       {p.reasoning_effort && (

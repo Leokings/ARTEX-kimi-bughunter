@@ -20,8 +20,8 @@ export function profileAffinityModes(
 
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
 // keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1);
-// "claude-oauth" runs on a Claude subscription token (`claude setup-token`; left
-// empty, the server's CLAUDE_CODE_OAUTH_TOKEN), with no base URL.
+// "claude-oauth" runs on the profile's Claude subscription token (`claude
+// setup-token`, required), with no base URL.
 export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway" | "claude-oauth";
 
 export type ProfileForm = {
@@ -33,7 +33,6 @@ export type ProfileForm = {
   baseUrl: string;
   proxy: string;
   apiKey: string;
-  clearApiKey: boolean;
   rps: string;
   rpm: string;
   /** Context window (K tokens); 0 = default 200K. */
@@ -87,10 +86,9 @@ export type ProfileSheetAction =
   | { type: "opened"; form: ProfileForm; keyHint: string }
   | {
       type: "formFieldChanged";
-      patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders" | "clearApiKey">>;
+      patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>;
     }
   | { type: "tokenChanged"; apiKey: string }
-  | { type: "clearTokenChanged"; clear: boolean }
   /** Typing new headers cancels "clear saved headers". */
   | { type: "customHeadersChanged"; customHeaders: string }
   /** Ticking "clear saved headers" empties the typed headers. */
@@ -125,11 +123,7 @@ export function profileSheetReducer(state: ProfileSheetState, action: ProfileShe
       return { ...state, form: { ...state.form, clearCustomHeaders: action.clear, customHeaders } };
     }
     case "tokenChanged":
-      return { ...state, form: { ...state.form, apiKey: action.apiKey, clearApiKey: false } };
-    case "clearTokenChanged": {
-      const apiKey = action.clear ? "" : state.form.apiKey;
-      return { ...state, form: { ...state.form, clearApiKey: action.clear, apiKey } };
-    }
+      return { ...state, form: { ...state.form, apiKey: action.apiKey } };
     case "modelsLoadStarted":
       return {
         ...state,

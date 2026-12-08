@@ -9,7 +9,6 @@ const form = {
   baseUrl: "",
   proxy: "",
   apiKey: "",
-  clearApiKey: false,
   rps: "0",
   rpm: "0",
   cw: "0",
@@ -119,19 +118,10 @@ test("affinity requires opt-in for new and legacy profiles and preserves explici
   );
 });
 
-test("claude-oauth token: typing cancels removal; ticking removal empties the typed token", () => {
-  const removing = reduce([
-    { type: "tokenChanged", apiKey: "sk-ant-oat01-typed" },
-    { type: "clearTokenChanged", clear: true },
-  ]);
-  assert.equal(removing.form.apiKey, "");
-  assert.equal(removing.form.clearApiKey, true);
-  const typed = reduce([{ type: "tokenChanged", apiKey: "sk-ant-oat01-new" }], removing);
-  assert.equal(typed.form.clearApiKey, false);
+test("claude-oauth token: typing sets the token; opening a profile starts empty", () => {
+  const typed = reduce([{ type: "tokenChanged", apiKey: "sk-ant-oat01-new" }]);
   assert.equal(typed.form.apiKey, "sk-ant-oat01-new");
-  const unticked = reduce([{ type: "clearTokenChanged", clear: false }], typed);
-  assert.equal(unticked.form.apiKey, "sk-ant-oat01-new");
-  assert.equal(reduce([{ type: "opened", form, keyHint: "…abcd" }], removing).form.clearApiKey, false);
+  assert.equal(reduce([{ type: "opened", form, keyHint: "…abcd" }], typed).form.apiKey, "");
 });
 
 test("claude-oauth model list: a silent load keeps the picker closed and indexes the details by value", () => {

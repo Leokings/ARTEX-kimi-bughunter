@@ -2143,7 +2143,6 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		SessionRecoveryMode *string `json:"session_recovery_mode"`
 		PromptCacheKeyMode  *string `json:"prompt_cache_key_mode"`
 		APIKey              string  `json:"api_key"`
-		ClearAPIKey         bool    `json:"clear_api_key"`
 		CustomHeaders       string  `json:"custom_headers"`
 		ClearCustomHeaders  bool    `json:"clear_custom_headers"`
 		Streaming           *bool   `json:"streaming"`
@@ -2160,7 +2159,6 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	p := body.LLMProfile
 	p.APIKey = body.APIKey
-	p.ClearAPIKey = body.ClearAPIKey && p.Format == "claude-oauth" && strings.TrimSpace(p.APIKey) == ""
 	var stored *db.LLMProfile
 	if p.ID != 0 {
 		var err error
@@ -2218,8 +2216,8 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 				}
 				switch {
 				case p.Format == "claude-oauth" && stored.Format != "claude-oauth":
-				case p.Format == "claude-oauth" && stored.APIKey != "" && !p.ClearAPIKey:
-					writeErr(w, 400, "enter the CLAUDE_CODE_OAUTH_TOKEN again when changing the proxy, or remove the saved token; the saved token is only sent over the route it was saved for")
+				case p.Format == "claude-oauth" && stored.APIKey != "":
+					writeErr(w, 400, "enter the CLAUDE_CODE_OAUTH_TOKEN again when changing the proxy; the saved token is only sent over the route it was saved for")
 					return
 				case p.Format != "claude-oauth" && stored.APIKey != "":
 					writeErr(w, 400, "enter the API key when changing the provider, base URL or proxy; the saved key is only sent over the route it was saved for")

@@ -38,10 +38,8 @@ func TestClaudeMachineLoginToken(t *testing.T) {
 }
 
 // CLAUDE_CODE_OAUTH_TOKEN wins over the machine login, as in the CLI; an
-// empty captured value falls back to the machine login.
+// empty value falls back to the machine login.
 func TestClaudeSubscriptionTokenPrecedence(t *testing.T) {
-	prev := capturedClaudeToken.Load()
-	t.Cleanup(func() { capturedClaudeToken.Store(prev) })
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	now := time.Now()
@@ -49,20 +47,13 @@ func TestClaudeSubscriptionTokenPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := "from-env"
-	capturedClaudeToken.Store(&env)
+	t.Setenv(claudeOAuthTokenEnv, "from-env")
 	if tok, src, err := ClaudeSubscriptionToken(now); err != nil || tok != "from-env" || src != ClaudeCredentialEnv {
-		t.Errorf("captured token = %q %q %v", tok, src, err)
+		t.Errorf("env token = %q %q %v", tok, src, err)
 	}
-	empty := ""
-	capturedClaudeToken.Store(&empty)
+	t.Setenv(claudeOAuthTokenEnv, "")
 	if tok, src, err := ClaudeSubscriptionToken(now); err != nil || tok != "machine" || src != ClaudeCredentialLogin {
-		t.Errorf("empty capture = %q %q %v", tok, src, err)
-	}
-	capturedClaudeToken.Store(nil)
-	t.Setenv(claudeOAuthTokenEnv, "live-env")
-	if tok, src, err := ClaudeSubscriptionToken(now); err != nil || tok != "live-env" || src != ClaudeCredentialEnv {
-		t.Errorf("uncaptured env = %q %q %v", tok, src, err)
+		t.Errorf("empty env = %q %q %v", tok, src, err)
 	}
 }
 
@@ -70,10 +61,7 @@ func TestClaudeSubscriptionTokenPrecedence(t *testing.T) {
 // setup-token cannot read usage); an expired one is reported, and a file
 // without a login (the compose default mounts /dev/null) falls back.
 func TestClaudeUsageTokenPrefersLoginFile(t *testing.T) {
-	prev := capturedClaudeToken.Load()
-	t.Cleanup(func() { capturedClaudeToken.Store(prev) })
-	env := "from-env"
-	capturedClaudeToken.Store(&env)
+	t.Setenv(claudeOAuthTokenEnv, "from-env")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	now := time.Now()
 	path := filepath.Join(t.TempDir(), "login.json")

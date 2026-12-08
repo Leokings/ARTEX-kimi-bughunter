@@ -40,7 +40,7 @@ function sdkVersion(): string {
   }
 }
 
-const tmpRoot = process.env.ARTEX_CLAUDE_BRIDGE_TMPDIR || tmpdir();
+const tmpRoot = tmpdir();
 const configDir = createConfigDir(tmpRoot);
 process.on("exit", () => removeConfigDir(configDir));
 

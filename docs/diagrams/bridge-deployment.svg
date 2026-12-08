@@ -50,7 +50,7 @@
 <rect x="40" y="250" width="260" height="90" rx="8" fill="#f9dcd8" stroke="#4a4a4a" stroke-width="1.2"/>
 <text x="170.0" y="276.0" class="h" text-anchor="middle">Claude login</text>
 <text x="170.0" y="300.0" class="ms" text-anchor="middle">claude setup-token</text>
-<text x="170.0" y="317.0" class="ms" text-anchor="middle">-&gt; .env CLAUDE_CODE_OAUTH_TOKEN</text>
+<text x="170.0" y="317.0" class="ms" text-anchor="middle">-&gt; profile token field</text>
 <rect x="40" y="420" width="260" height="90" rx="8" fill="#f9dcd8" stroke="#4a4a4a" stroke-width="1.2"/>
 <text x="170.0" y="446.0" class="h" text-anchor="middle">CLI login file</text>
 <text x="170.0" y="470.0" class="ms" text-anchor="middle">~/.claude/.credentials.json</text>

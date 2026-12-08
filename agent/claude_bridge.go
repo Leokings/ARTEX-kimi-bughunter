@@ -103,14 +103,10 @@ type claudeBridgeProvider struct {
 	thinking string // profile thinking switch: "", "enabled" or "disabled"
 	effort   string
 	proxy    string
-	// token is the profile's setup-token ("" = the server's); credential its
+	// token is the profile's setup-token ("" fails with a 401); credential its
 	// ClaudeCredentialKey, which keys the quota hold and the session digest.
 	token      string
 	credential string
-
-	// refusalFallback is the model a refused conversation moves to
-	// (ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK); "" when that is off.
-	refusalFallback string
 
 	mu       sync.Mutex
 	sessions map[string]*bridgeSession // by norma session id
@@ -213,17 +209,16 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 		model = defaultClaudeOAuthModel
 	}
 	return &claudeBridgeProvider{
-		host:            host,
-		model:           model,
-		thinking:        strings.TrimSpace(c.ThinkingType),
-		effort:          effort,
-		proxy:           proxy,
-		token:           token,
-		credential:      ClaudeCredentialKey(token),
-		refusalFallback: claudeRefusalFallbackFromEnv(),
-		sessions:        map[string]*bridgeSession{},
-		gone:            map[string]bridgeGone{},
-		demoted:         map[string]bridgeDemotion{},
+		host:       host,
+		model:      model,
+		thinking:   strings.TrimSpace(c.ThinkingType),
+		effort:     effort,
+		proxy:      proxy,
+		token:      token,
+		credential: ClaudeCredentialKey(token),
+		sessions:   map[string]*bridgeSession{},
+		gone:       map[string]bridgeGone{},
+		demoted:    map[string]bridgeDemotion{},
 	}, nil
 }
 
@@ -752,7 +747,8 @@ func (e *bridgeError) err() error {
 		}
 		return fmt.Errorf("claude-oauth: status 402: Claude subscription usage limit reached (%s)", detail)
 	case "auth":
-		return &ClaudeAuthError{msg: fmt.Sprintf("claude-oauth: status 401: Claude token rejected or missing (%s); paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field, or set CLAUDE_CODE_OAUTH_TOKEN for the server", msg)}
+		slog.Warn("[claude-bridge] Claude did not accept the token", "detail", msg)
+		return &ClaudeAuthError{detail: msg}
 	case "refusal":
 		return newBridgeRefusalError(e)
 	}
@@ -762,11 +758,19 @@ func (e *bridgeError) err() error {
 	return fmt.Errorf("claude-oauth: %s: %s", e.Kind, msg)
 }
 
-// ClaudeAuthError is a 401 of a claude-oauth call or model list: no token, or
-// one Claude rejected.
-type ClaudeAuthError struct{ msg string }
+// ClaudeTokenMessage is what the operator sees for a missing or unusable
+// claude-oauth token (model list, Test connection, call errors).
+const ClaudeTokenMessage = "no usable Claude token (401): paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field."
 
-func (e *ClaudeAuthError) Error() string { return e.msg }
+// ClaudeAuthError is a 401 of a claude-oauth call or model list: no token, or
+// one Claude rejected. Its text keeps the "status 401" prefix the retry
+// filters classify by; detail (scrubbed, what Claude said) is for logs only.
+type ClaudeAuthError struct{ detail string }
+
+func (e *ClaudeAuthError) Error() string { return "claude-oauth: status 401: " + ClaudeTokenMessage }
+
+// Detail is Claude's own (scrubbed) reason, "" when the token was missing.
+func (e *ClaudeAuthError) Detail() string { return e.detail }
 
 func IsClaudeAuthError(err error) bool {
 	var ae *ClaudeAuthError
