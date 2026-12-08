@@ -10,19 +10,19 @@
 
 | 位置 | 改动 |
 |---|---|
-| `agent/provider.go` | 格式常量；`NeedsAPIKey()` 对它返回 false；`FromEnv` / `ConfigFrom` 支持 `claude-oauth`（清空 key 和 base URL，默认模型 `claude-opus-5-5`）；`NewProvider` 分流到 bridge |
+| `agent/provider.go` | 格式常量；`NeedsAPIKey()` 对它返回 false；`FromEnv` / `ConfigFrom` 支持 `claude-oauth`（清空 base URL，key 是 profile 的 setup-token，默认模型 `opus`）；`NewProvider` 分流到 bridge |
 | `db/schema.sql`、`db/migrations_fork/0001_…sql` | `llm_profiles.format` 的 CHECK 约束加上新值 |
-| `db/config.go` | `PoolProfiles` 把它当成和 ollama 一样的无 key 可用 profile；`SaveProfile` 保存时清掉 key、hint、base URL（包括从别的格式改过来时遗留的） |
-| `server/server_mgmt.go` | 保存 profile 时校验并清字段；切到该格式不再要求重新输入 key；模型列表接口返回 `claude-opus-5-5` / `claude-mythos-5-2` / `claude-opus-5` / `opus` / `sonnet` / `haiku` |
+| `db/config.go` | `PoolProfiles` 把它当成和 ollama 一样的无 key 可用 profile；`SaveProfile` 把 setup-token 当 key 加密保存（留空保留原值，`ClearAPIKey` 删除），清掉 base URL，从别的格式改过来时清掉遗留的 key |
+| `server/server_mgmt.go` | 保存 profile 时校验并清字段；切到该格式不再要求重新输入 key；模型列表接口用 token 走 profile 代理请求 Anthropic Models API（`GET /v1/models`），失败或为空时退回 sidecar 的 `models` 命令（Claude Code 的 /model 列表），401 原样报错 |
 | `server/task_llm.go`、`engine.go`、`task_llm_wait.go`、`llmpool.go`、`goals.go`、`server.go`、`scheduler.go`、`engine_timeout.go`；`llmpool/`；`agent/planner_progress.go`；`db/task_llm_wait.go`、`schema.sql`、`migrations_fork/0002_…sql` | 订阅额度挂起与断点等待（设计文档第 8 节） |
 | `server/task_resolution.go` | 任务解析 profile 时不因为没 key 判它不可用 |
 | `agent/claude_bridge_refusal.go`（新）、`claude_bridge.go`、`claude_bridge_process.go`；sidecar `src/session.ts`、`errors.ts`、`env.ts`、`protocol.ts`、`PROTOCOL.md` | safeguard 拦截后换到 refusal fallback 模型（设计文档第 7.1 节），协议升到 v3。server 侧没改代码：任务路由和 worker 的 model_error 重跑本来就会重试这种错误，只加了一个测试（`server/task_llm_wait_test.go`） |
-| `web/…/system/llm/page.tsx` 等 | LLM Profiles 页新增"Claude subscription (OAuth)"格式，隐藏不适用的字段；类型定义同步 |
+| `web/…/system/llm/page.tsx` 等 | LLM Profiles 页新增"Claude OAuth"格式（含只写的 CLAUDE_CODE_OAUTH_TOKEN 字段和 Models API 模型列表），隐藏不适用的字段；类型定义同步 |
 | `Dockerfile` | 新增 `claude-bridge` 构建阶段编译 TS；运行阶段装生产依赖和对应平台的 Claude Code 二进制，删掉 musl 版，并在构建时跑一次 `--version` 确认能用 |
 | `docker-compose*.yml`、`.env.example` | 透传 `CLAUDE_CODE_OAUTH_TOKEN` |
 | `README.md`、`docs/claude-oauth.md` | 使用说明 |
 
-profile 字段的映射：Thinking *Enabled* → adaptive + summarized，*Disabled* → 关；reasoning effort → SDK effort（`low`/`medium`/`high`/`xhigh`/`max`，留空默认 `high`）；模型留空默认 `claude-opus-5-5`（Opus 5.5），所有角色都一样，profile 里显式填的值优先；max tokens → `CLAUDE_CODE_MAX_OUTPUT_TOKENS`（开会话时生效）；代理只接受 `http://` / `https://`。
+profile 字段的映射：Thinking *Enabled* → adaptive + summarized，*Disabled* → 关；reasoning effort → SDK effort（`low`/`medium`/`high`/`xhigh`/`max`，留空默认 `high`）；模型留空默认 `opus`（CLI 的别名，指最新的 Opus），所有角色都一样，profile 里显式填的值优先；max tokens → `CLAUDE_CODE_MAX_OUTPUT_TOKENS`（开会话时生效）；代理只接受 `http://` / `https://`。
 
 ### 1.1 界面
 
@@ -101,7 +101,7 @@ CLI 自带的 refusal 处理怎么关，是读 SDK 0.3.337 的 `sdk.d.ts`（`SDK
 
 **坑 5：模型选错。** 对方默认用最小最快的模型，规划很浅、结论下得太早，后来改成最强模型加高 effort。我们原来的默认是 `sonnet`，现在按所有者的决定改成：
 
-- 默认模型 Opus 5.5（`claude-opus-5-5`），默认 effort `high`，所有角色（planner、worker、主 agent、chat、各种 helper）一样，profile 里没填才用默认，填了以填的为准。`ConfigFrom`、`FromEnv`、provider 本身、Web 新建 profile 的预填值和模型列表都改了。
+- 默认模型 Opus 5.5（`claude-opus-5-5`；现在是别名 `opus`），默认 effort `high`，所有角色（planner、worker、主 agent、chat、各种 helper）一样，profile 里没填才用默认，填了以填的为准。`ConfigFrom`、`FromEnv`、provider 本身、Web 新建 profile 的预填值和模型列表都改了。
 - 代价是额度用得快：订阅是所有角色共享的。`docs/claude-oauth.md` 里写了省额度的办法：worker 角色（或任务链）绑到第二个用 `sonnet` 的 claude-oauth profile，planner 和主 agent 留在 Opus。额度见底时不会切到 API key，而是等（设计文档第 8 节）。
 
 ### 3.2 文章之外，对照时查出来的问题

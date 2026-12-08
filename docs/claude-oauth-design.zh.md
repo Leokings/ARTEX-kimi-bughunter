@@ -29,7 +29,7 @@ ARTEX 的所有模型调用都走 API key。目标是加一种 LLM 格式 `claud
 
 ![类图](diagrams/claude-bridge-classes.svg)
 
-图里省掉的几个类：`bridgeHost` 还持有 `bridgeProc`（sidecar 进程，最多一个，挂了下次调用再拉起）和每个会话一个 `bridgeSub` 事件队列，并且引用 provider 的 `bridgeSession`（`track`，用于 LRU 上限和空闲回收）。`bridgeQuota` 每个 host 只有一个，所以挂起是整个登录共享的。`ClaudeQuotaError` 和 `bridgeCallError` 都实现 `PinnedToProfile()`；`llmpool.Pinned` 只看这个方法，不看具体类型。
+图里省掉的几个类：`bridgeHost` 还持有 `bridgeProc`（sidecar 进程，最多一个，挂了下次调用再拉起）和每个会话一个 `bridgeSub` 事件队列，并且引用 provider 的 `bridgeSession`（`track`，用于 LRU 上限和空闲回收）。`bridgeQuotas` 按登录（token 的 credential key）各持有一个 `bridgeQuota`，所以挂起是同一个 token 的所有会话共享的。`ClaudeQuotaError` 和 `bridgeCallError` 都实现 `PinnedToProfile()`；`llmpool.Pinned` 只看这个方法，不看具体类型。
 
 三层各管一件事：
 
@@ -129,7 +129,7 @@ sidecar 把 CLI 的各种失败归成十几种 `kind`，Go 侧再翻成 ARTEX �
 
 - **谁来换。** 宿主换，不让 CLI 换。SDK 0.3.337 打包的 CLI 对 refusal 有两种自己的反应，都会在宿主没要求的情况下多跑一轮，和第 5 节"活着的会话里不出现宿主没要求的回合"冲突：一是 refusal fallback（换个模型重试一次并把会话模型换掉，发 `model_refusal_fallback`），默认开着；二是主线程上用同一个模型带一句提示再试一次（refusal retry）。sidecar 给 CLI 设 `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1`（fallback 的总开关）和 `CLAUDE_CODE_DISABLE_REFUSAL_RETRY=1`，再通过 SDK 的 `settings` 选项把 `switchModelsOnFlag` 设成 false 作为第二道；万一还是收到 `model_refusal_fallback`，按失步处理。宿主看到 refusal 后自己重建会话。
 - **怎么识别。** 通常是 sidecar 在 `message_delta` 里看到 `stop_reason: "refusal"`：这条 `message_delta` 和随后的 `message_stop` 都不转发，这一轮不发 `turn_done`，改发 `turn_error`，`kind` 为 `refusal`，没有 HTTP 状态，带上 `stop_details` 里的类别（`cyber` 等，有就带；`explanation` 是不稳定的说明文字，只进日志），然后关会话。CLI 的 `model_refusal_no_fallback` 通知和带 refusal 的错误帧说的是同一件事，只在 `message_delta` 缺席时才用得上：谁先到算谁，第一个就关了会话，后面的读不到，不会重复上报；没有打开的宿主回合时收到的按失步处理。被拒的回复不再以 `turn_done` 结束，协议因此升到 v3（第 6 节）。Go 侧得到的错误和其它错误一样带 `PinnedToProfile()`。
-- **换成什么。** `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK`，默认 `claude-opus-5`（Opus 5，不是 profile 默认的 Opus 5.5）；设成 `off` 关掉这个功能。effort、thinking、工具集、system prompt 都照 profile 原样。会话当前的模型已经是这个目标时不换，refusal 照旧作为错误上抛，不循环。
+- **换成什么。** `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK`，默认 `claude-opus-5`（Opus 5，不是 profile 默认的 `opus`，即最新的 Opus）；设成 `off` 关掉这个功能。effort、thinking、工具集、system prompt 都照 profile 原样。会话当前的模型已经是这个目标时不换，refusal 照旧作为错误上抛，不循环。
 - **接着干的方式。** 就是第 3 节的重建：模型变了，开新会话，把宿主手里的历史当文字记录重放，被拒的那一轮不在历史里（norma 在流出错时不记录这一轮）。还没有内容到达调用方时就地重建重试，调用方无感。这里不把这条回复的 `message_start` 算作内容：refusal 要到 `message_delta` 才知道，那时 `message_start` 总是已经吐出去了；它只带用量，同一次调用里多一个 `message_start` 只是多加一份用量（任务路由对缓存住的 `message_start` 也是这么看的）。如果按"任何事件"算，就地重试实际上永远用不上。本地故障的就地重试仍按"任何事件"算。两种就地重试各有一次预算，互不占用：换模型不该用掉 fallback 模型上 sidecar 出问题时的那次重试，之前的本地重试也不该挡住换模型；第二次 refusal 时已经在 fallback 模型上，直接上抛，所以一次调用最多尝试三次。已经有内容到达调用方（refusal 常常出现在流的中途）就把错误上抛。错误文字不带 HTTP 状态，上层按瞬时故障处理：任务路由在还没提交输出时做同 provider 重试，已提交时原样上抛，再由 worker 的 model_error 重跑重发。两者都有界，重发时已经落在新模型上。
 - **粘性。** 换过之后，这个 norma session id 记住"已降到 fallback"，同一个 key 的后续调用（没有工具的也一样）一直用 fallback 模型，直到这个 key 的会话被空闲回收；被会话上限挤掉不算，key 回来时仍用 fallback 模型。否则下一次调用按 profile 的模型算选项摘要，又会重建回原模型再撞一次。没有 session id 的调用只在本次调用里就地换，没法就地重试时就不换。粘性只在内存里，进程重启后从 profile 的模型重新开始。
 - **额度。** fallback 模型用的是同一个订阅，Opus 有自己的周窗口（`seven_day_opus`）；它用完时照第 8 节挂起，不会再往别处切。
@@ -139,7 +139,7 @@ sidecar 把 CLI 的各种失败归成十几种 `kind`，Go 侧再翻成 ARTEX �
 
 ![状态机：订阅挂起、sidecar 会话、任务等待](diagrams/claude-bridge-states.svg)
 
-两个状态机的粒度不同：订阅挂起是进程级的，同一个 Claude 登录下的所有 claude-oauth profile 共用；任务等待按任务存进数据库。重启时先读回各任务的等待，再把进程挂起设成其中最晚的时间，两边就对上了。
+两个状态机的粒度不同：订阅挂起按登录（token）算，用同一个 token 的所有 claude-oauth profile 共用；任务等待按任务存进数据库，带着它等的是哪个登录（`credential`，只存 token 的 SHA-256 前缀）。重启时先读回各任务的等待，再把每个登录的挂起设成它那些等待里最晚的时间，两边就对上了。
 
 所有者的要求：claude-oauth 的订阅额度用完或快用完时，ARTEX 不能把活交给任何别的 profile（全局池、任务链、熔断器都不行），也不能用订阅的付费"额外用量"继续跑；任务要在干净的位置停下、保存进度、等窗口重置后自己恢复，也能手动提前恢复。普通的瞬时 429 保持原来的重试行为。
 
@@ -158,7 +158,7 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 
 ### 8.2 挂起（agent 侧，`agent/claude_bridge_quota.go`）
 
-挂起属于 sidecar 宿主，也就是这个 ARTEX 进程里所有 claude-oauth profile 共用的那个登录。满足下面任一条就挂起到 `resetsAt + 1 分钟`（不知道重置时间就挂 30 分钟，之后的第一次调用就是探测，被拒的调用不花钱）：
+挂起属于一个登录：用同一个 token 的 claude-oauth profile 共用一份（没填 token 的 profile 用服务器的 token，算同一个登录），别的 token 不受影响。满足下面任一条就挂起到 `resetsAt + 1 分钟`（不知道重置时间就挂 30 分钟，之后的第一次调用就是探测，被拒的调用不花钱）：
 
 - `status` 为 `rejected`（用完）；
 - 在花额外用量：`isUsingOverage`、`overageInUse`，或限制窗口就是 `overage`；
@@ -205,12 +205,12 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 
 两道过滤，方向相反：
 
-- **Go → sidecar**（`bridgeChildEnv`）：名字里带 `API_KEY`、`SECRET`、`TOKEN`、`PASSWORD`、`_DSN`、`DATABASE_URL` 之类的环境变量一律不传，只保留 `CLAUDE_CODE_OAUTH_TOKEN`。ARTEX 的数据库、签名、runner、其它 provider 的密钥进不了 sidecar。
-- **sidecar → CLI**（`sdkEnv`）：去掉会盖过订阅登录的变量（`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、Bedrock/Vertex/Foundry 开关等）——CLI 取凭据时环境变量优先于机器登录，留着的话 API key 会赢，base URL 则会把订阅 token 发到别的主机。同时去掉父 Claude Code 会话导出的标记变量（否则子进程以为自己是嵌套的）、所有 `ARTEX_*`、以及继承来的代理变量（只用 profile 里配的代理）。
+- **Go → sidecar**（`bridgeChildEnv`）：名字里带 `API_KEY`、`SECRET`、`TOKEN`、`PASSWORD`、`_DSN`、`DATABASE_URL` 之类的环境变量一律不传，`CLAUDE_CODE_OAUTH_TOKEN` 也不传。ARTEX 的数据库、签名、runner、其它 provider 的密钥进不了 sidecar；会话要用的 token 放在 `open` / `models` 命令里（`oauth_token`）。
+- **sidecar → CLI**（`sdkEnv`）：去掉会盖过订阅登录的变量（`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、Bedrock/Vertex/Foundry 开关等）——CLI 取凭据时环境变量优先于机器登录，留着的话 API key 会赢，base URL 则会把订阅 token 发到别的主机。同时去掉继承来的 `CLAUDE_CODE_OAUTH_TOKEN`、`CLAUDE_CONFIG_DIR`、`CLAUDE_SECURESTORAGE_CONFIG_DIR`，父 Claude Code 会话导出的标记变量（否则子进程以为自己是嵌套的）、所有 `ARTEX_*`、以及继承来的代理变量（只用 profile 里配的代理）。然后只放进命令里的 token，并把两个配置目录指向 sidecar 启动时建的私有空目录（0700，退出时删除），所以 CLI 看不到本机的 `claude` 登录。没有 token 的 `open` / `models` 直接拒绝，不起 CLI。
 - 账号的 claude.ai 连接器（Gmail、Drive 等）用 `ENABLE_CLAUDEAI_MCP_SERVERS=false` 挡在会话外面。
 - CLI 不读任何本机设置（`settingSources: []`）。
 - 错误文本和 stderr 日志两边各擦一遍凭据形状的内容（sidecar 的 `scrub`，Go 的 `scrubBridgeText`），sidecar 出 bug 也漏不到日志里。
-- **`CLAUDE_CODE_OAUTH_TOKEN` 在服务器进程里**：和 ARTEX 其它启动密钥一样处理。它在 `secretEnv` 里，Linux 上重新 exec 时从 `/proc/<pid>/environ` 封掉，值经管道交回新进程；`New` 在 `ScrubSecretEnv` 之前调 `agent.CaptureClaudeOAuthToken` 把它留在内存，再从进程环境删掉。sidecar 是第一次调用时才拉起的，崩了重起、空闲停了再起也一样，每次 `defaultBridgeLaunch` 都把内存里这份写进 sidecar 的环境。所以关了隔离（不降权，或非 Unix）时 agent 的 shell 也继承不到它。环境里本来就没有这个变量（本机 `claude` 登录）就什么都不留，拉起 sidecar 时照旧用当时的进程环境；不走服务器启动的测试和 live test 也是这样。剩下的口子：sidecar 和 CLI 进程自己的环境里还是有这个 token（CLI 只从环境读），关了隔离时，和服务器同一个用户的进程仍能从它们的 `/proc/<pid>/environ` 读到。
+- **`CLAUDE_CODE_OAUTH_TOKEN` 在服务器进程里**：和 ARTEX 其它启动密钥一样处理。它在 `secretEnv` 里，Linux 上重新 exec 时从 `/proc/<pid>/environ` 封掉，值经管道交回新进程；`New` 在 `ScrubSecretEnv` 之前调 `agent.CaptureClaudeOAuthToken` 把它留在内存，再从进程环境删掉。每次调用先选 token：profile 自己的，没有就用内存里这份（没捕获到时读当时的进程环境），都没有就在拉起 sidecar 之前返回 401，不退回本机 `claude` 登录。所以关了隔离（不降权，或非 Unix）时 agent 的 shell 也继承不到它，sidecar 的环境里也没有它。剩下的口子：CLI 进程自己的环境里有它那个会话的 token（CLI 只从环境读），关了隔离时，和服务器同一个用户的进程仍能从它的 `/proc/<pid>/environ` 读到。
 - **模型手里只有宿主工具**：`tools: []`、`allowedTools` 只列 `mcp__artex__*`、显式 `disallowedTools`（第 4 节）、`strictMcpConfig: true`，再加"非宿主工具块即失步"（第 5 节）。sidecar 把 CLI 的 `system/init` 作为 `session_init` 转给宿主，里面出现非宿主工具时宿主打 warn，不判失败（判失败可能因为某个关不掉的工具让整个格式不可用）。agent 自己的 shell 不是沙箱，所以干脆不给。
 
 ## 11. 取舍：原生 tool use，不用 "code mode"

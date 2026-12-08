@@ -1,7 +1,8 @@
 # claude-oauth: running ARTEX on a Claude subscription
 
 The `claude-oauth` LLM format runs the planner, workers, main agent and chat on
-your own Claude subscription login instead of an API key. It drives the
+your own Claude subscription (a `claude setup-token` token) instead of an API
+key. It drives the
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), which
 runs the unmodified Claude Code binary, through a small Node sidecar
 (`sidecar/claude-bridge`). Everything above the model call (tools, sandbox,
@@ -20,29 +21,36 @@ restrictions without notice. If in doubt, use an API-key profile instead.
 
 ## Setup
 
-1. **Log in.**
-   - On a machine where ARTEX runs from a source checkout or binary: install the
-     Claude CLI and run `claude` once to log in with your subscription. The
-     sidecar uses that login.
-   - In Docker (or any headless host): run `claude setup-token` on a machine with
-     a browser, and put the printed token in `.env` as
-     `CLAUDE_CODE_OAUTH_TOKEN=...`. `docker-compose.yml` passes it to the `artex`
-     service. The token is a credential of your Claude account: keep `.env`
-     private. ARTEX reads it at startup and removes it from its own environment
-     with its other startup secrets, so agent shells, tools and MCP servers do
-     not inherit it; only the sidecar gets it. A new token takes a restart.
+1. **Get a token.** Run `claude setup-token` on a machine with a browser. The
+   printed token is the only login ARTEX uses: paste it into the profile's
+   `CLAUDE_CODE_OAUTH_TOKEN` field (step 3; stored encrypted like an API key),
+   or put it in `.env` as `CLAUDE_CODE_OAUTH_TOKEN=...` for every profile that
+   has no token of its own (`docker-compose.yml` passes it to the `artex`
+   service; a new value takes a restart). A profile's token wins over the
+   server's. With neither, calls fail with a 401 before the sidecar starts; a
+   `claude` login of the machine is never used. The token is a credential of
+   your Claude account: keep `.env` private. ARTEX reads the server token at
+   startup and removes it from its own environment with its other startup
+   secrets, so agent shells, tools and MCP servers do not inherit it. The
+   sidecar gets no token in its environment either: each session's token
+   travels in the command that opens it, and every Claude Code process runs
+   with a private, empty config directory.
 2. **Make sure the sidecar is available.** The Docker image builds and installs
    it at `/app/claude-bridge`. In a source checkout, build it once:
    `cd sidecar/claude-bridge && npm ci && npm run build` (Node 22). ARTEX finds
    it next to the binary (`claude-bridge/` or `sidecar/claude-bridge/`) or
    under the working directory; `ARTEX_CLAUDE_BRIDGE_DIR` overrides the
    location and `ARTEX_CLAUDE_BRIDGE_NODE` the Node executable.
-3. **Create a profile.** System → LLM Profiles → New, format *Claude
-   subscription (OAuth)*. The model defaults to Opus 5.5 (`claude-opus-5-5`)
-   and the reasoning effort to `high`, for every role that runs on the profile
+3. **Create a profile.** System → LLM Profiles → New, format *Claude OAuth*.
+   Paste the token into `CLAUDE_CODE_OAUTH_TOKEN` (write-only; leave it empty to
+   use the server's, or tick *Remove the saved token* to go back to it). The
+   model defaults to `opus` (the Claude CLI's alias for the newest Opus) and
+   the reasoning effort to `high`, for every role that runs on the profile
    (planner, workers, main agent, chat, helpers); any other full model ID or a
-   CLI alias (`opus`, `sonnet`, `haiku`) and any effort level can be set
-   instead. Thinking *Enabled* maps to adaptive thinking with summarized
+   CLI alias (`sonnet`, `haiku`) and any effort level can be set instead. The
+   model picker lists the models the Anthropic Models API (`GET /v1/models`,
+   through the profile's proxy) returns for the token, or Claude Code's own
+   list when that request fails or returns nothing. Thinking *Enabled* maps to adaptive thinking with summarized
    display, *Disabled* turns it off. *Test connection* makes one real call. For
    an environment-only setup, `ARTEX_LLM_PROVIDER=claude-oauth` and optionally
    `ARTEX_LLM_MODEL` (same defaults).
@@ -77,7 +85,8 @@ The Claude CLI reports the subscription's state on every change: whether the
 limiting window (five-hour, weekly, per model) is fine, past a warning
 threshold, or refused, how much of it is used, when it resets, and whether
 requests are being served from extra usage. ARTEX holds the subscription (no
-new model call starts on it) when:
+new model call starts on it) when the following happens; the hold belongs to
+the token, so profiles on another token keep running:
 
 - the window is refused (used up);
 - the reported usage of the window reaches `ARTEX_CLAUDE_BRIDGE_QUOTA_STOP`
@@ -144,15 +153,16 @@ order:
 
 1. the Claude CLI login file named by `ARTEX_CLAUDE_LOGIN_FILE` (a
    `.credentials.json`), if it holds a login;
-2. the login the sidecar uses: `CLAUDE_CODE_OAUTH_TOKEN` if set, otherwise the
-   machine login in `$CLAUDE_CONFIG_DIR/.credentials.json` (default
-   `~/.claude/.credentials.json`).
+2. the server's `CLAUDE_CODE_OAUTH_TOKEN` if set, otherwise the machine login
+   in `$CLAUDE_CONFIG_DIR/.credentials.json` (default
+   `~/.claude/.credentials.json`). This order is the panel's only; model calls
+   never use a machine login.
 
 With Docker, set `ARTEX_CLAUDE_LOGIN_FILE` in `.env` to the host's login file
 (for example `C:/Users/you/.claude/.credentials.json` or
 `/home/you/.claude/.credentials.json`): compose mounts it read-only at
 `/run/artex/claude-login.json` and the panel reads it there on every refresh.
-Left unset, `/dev/null` is mounted and the panel uses the sidecar's login.
+Left unset, `/dev/null` is mounted and the panel uses the second source.
 ARTEX only reads the file. Its access token lasts a few hours and the `claude`
 CLI on the host refreshes it when it runs; once it has expired the panel keeps
 the last reading, marked stale, and says the login has expired. Model calls
@@ -198,7 +208,7 @@ When the model's safeguards stop a reply (stop reason `refusal`, for example a
 reply flagged by the cyber safeguards), ARTEX does not take the refused reply
 as an answer. It moves that conversation to the refusal fallback model,
 `ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK` (default `claude-opus-5`, Opus 5; the
-profile default is Opus 5.5), in the same profile and on the same
+profile default is `opus`, the newest Opus), in the same profile and on the same
 subscription. Effort, thinking, tools and system prompt stay as the profile
 sets them; the conversation is rebuilt on the new model from ARTEX's own
 history, which does not contain the refused reply.
@@ -286,7 +296,7 @@ The diagrams are generated by `docs/diagrams/gen_bridge_diagrams.py`.
   session opens.
 - **Recording.** Token usage is recorded as for other providers. With LLM
   recording on, the raw request/response of a call is the protocol command sent
-  to the sidecar and the sidecar's event lines, not the HTTP exchange with the
+  to the sidecar (with the token redacted) and the sidecar's event lines, not the HTTP exchange with the
   API: the CLI's own request body (including the text it adds), its HTTP status
   codes and headers, and its internal retries are not visible to ARTEX.
 - **Resources.** Each live session is one Claude Code CLI process (plus one

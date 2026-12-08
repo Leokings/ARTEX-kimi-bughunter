@@ -32,7 +32,7 @@ changes small so upstream releases merge cleanly; upstream's documentation appli
 ## How the bridge works
 
 - **Go provider + Node sidecar.** `agent/claude_bridge*.go` starts `sidecar/claude-bridge`
-  and talks to it over stdio (JSON lines, [protocol v3](sidecar/claude-bridge/PROTOCOL.md)).
+  and talks to it over stdio (JSON lines, [protocol v4](sidecar/claude-bridge/PROTOCOL.md)).
   One sidecar serves all sessions; each live session is one Claude Code CLI process.
 - **Prompt cache survives.** ARTEX sends the whole conversation on every call. The provider
   remembers what each SDK session has already consumed and forwards only the new user message
@@ -71,13 +71,16 @@ docker compose --profile build-only build artex-worker artex-egress-proxy
 docker compose up -d
 ```
 
-Then in the panel: **System → LLM Profiles → New**, format *Claude subscription (OAuth)*. The
-default model is `claude-opus-5-5` at `high` effort; *Test connection* makes one real call.
+Then in the panel: **System → LLM Profiles → New**, format *Claude OAuth*. Paste a
+`claude setup-token` token into the profile, or leave it empty to use the server's
+`CLAUDE_CODE_OAUTH_TOKEN`; without either the profile fails (a machine `claude` login is never
+used). The model picker lists what the Anthropic Models API returns for the token. The default
+model is `opus` at `high` effort; *Test connection* makes one real call.
 Bind the profile to the roles you want, or set `ARTEX_LLM_PROVIDER=claude-oauth` for an
 environment-only setup.
 
 From source: build the sidecar once (`cd sidecar/claude-bridge && npm ci && npm run build`,
-Node 22), log in with `claude`, then follow upstream's [install guide](INSTALL.md).
+Node 22), get a token with `claude setup-token`, then follow upstream's [install guide](INSTALL.md).
 All settings (`ARTEX_CLAUDE_BRIDGE_*`) are in [docs/claude-oauth.md](docs/claude-oauth.md).
 
 ## What the fork changes
