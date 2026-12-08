@@ -32,7 +32,7 @@ profile 字段的映射：Thinking *Enabled* → adaptive + summarized，*Disabl
 
 | 部分                | 文件                                                                                                                                                                                                                   | 行数                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Go provider       | `agent/claude_bridge.go`、`_history.go`、`_process.go`、`_quota.go`、`_refusal.go`                                                                                                                                      | 约 2340              |
+| Go provider       | `agent/claude_bridge.go`、`_history.go`、`_process.go`、`_quota.go`、`_refusal.go`、`_usage.go`                                                                                                                          | 约 2340              |
 | 订阅等待（server / db） | `server/task_llm_wait.go`、`db/task_llm_wait.go`                                                                                                                                                                      | 约 300               |
 | Go 测试             | `agent/claude_bridge_test.go`（18 个）、`_quota_test.go`（8 个）、`_failover_test.go`（3 个）、`_refusal_test.go`（9 个）、`_live_test.go`；`llmpool/pinned_test.go`；`server/task_llm_wait_test.go`（7 个）；planner 1 个；`db/` 和 `server/` 的 claude-oauth 测试各 1 个 | 约 2500              |
 | sidecar 源码        | `sidecar/claude-bridge/src/*.ts`（8 个文件，`session.ts` 占一半）                                                                                                                                                             | 约 1340              |
@@ -58,6 +58,7 @@ Go 单测用假 sidecar 覆盖：纯文本轮、工具轮加续接、多工具�
 - llmpool：带标记的错误不切换、不动熔断器（流式和非流式）。
 - server：任务路由遇到挂起时调用 `wait`、不推进链、不升级、不重试；带标记的其它错误不升级；接 Postgres 的端到端：记录等待、只通告一次、resolver 停、DTO 字段、重启读回、未到期不恢复、到期恢复并重开 intent、截止时间加回、手动保存提前恢复；目标分解被拒时任务不失败、等待结束重跑分解；订阅 profile 在全局池里是链尾、做头时不建池。
 - planner：被拒的一轮不记为规划失败。
+- 用量面板：agent 按登录和窗口保留最新读数（新读数覆盖旧的、过了重置时间报为已重置、按登录分组、输出里没有 token），假 sidecar 的 `rate_limit` 事件记到发出它的会话的登录上；server 接口按 profile 保存的 token 分组、带挂起状态；也测空状态和读 profile 出错。
 - 只靠推理、没有测试覆盖的：引擎 `runIntent` 终态路由那一行（`isTaskLLMQuotaBlocked`）本身没有端到端测试，依据是路由函数的单测和链耗尽时同一条分支的既有测试；主 agent 和 chat 的行为是读代码得出的。
 
 ### 2.2 refusal fallback 的测试

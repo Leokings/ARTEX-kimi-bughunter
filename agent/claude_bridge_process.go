@@ -257,7 +257,8 @@ type bridgeHost struct {
 	launch      func() (bridgeLaunch, error)
 	idle        time.Duration
 	maxSessions int
-	quotas      *bridgeQuotas // the subscription holds, one per login (credential key)
+	quotas      *bridgeQuotas  // the subscription holds, one per login (credential key)
+	windows     *bridgeWindows // the latest reading of each window, per login
 
 	mu        sync.Mutex
 	proc      *bridgeProc
@@ -300,7 +301,7 @@ func newBridgeHost(launch func() (bridgeLaunch, error), idle time.Duration, maxS
 	if maxSessions <= 0 {
 		maxSessions = bridgeMaxSessions
 	}
-	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quotas: newBridgeQuotas(claudeQuotaStop),
+	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quotas: newBridgeQuotas(claudeQuotaStop), windows: newBridgeWindows(),
 		subs: map[string]*bridgeSub{}, sessions: map[string]*bridgeSession{}, creds: map[string]bridgeCred{}}
 }
 
@@ -468,15 +469,17 @@ func (h *bridgeHost) dispatch(ev bridgeEvent, ready chan<- bridgeEvent) {
 			slog.Warn("[claude-bridge] protocol error", "session", ev.Session, "message", scrubBridgeText(ev.Message))
 		}
 	case "rate_limit":
-		// Login-wide: it arms the hold of the reporting session's token. The
-		// event still reaches the session's queue for the raw capture; turns
-		// ignore it.
+		// Login-wide: it arms the hold of the reporting session's token and
+		// records its window reading for the usage panel. The event still
+		// reaches the session's queue for the raw capture; turns ignore it.
 		if ev.Info != nil {
 			h.mu.Lock()
 			c, ok := h.creds[ev.Session]
 			h.mu.Unlock()
 			if ok {
-				h.quotas.of(c.key).observe(*ev.Info, time.Now())
+				now := time.Now()
+				h.quotas.of(c.key).observe(*ev.Info, now)
+				h.windows.record(c.key, *ev.Info, now)
 			} else {
 				slog.Debug("[claude-bridge] rate-limit report of an unknown session ignored", "session", ev.Session)
 			}

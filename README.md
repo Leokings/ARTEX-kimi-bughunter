@@ -49,7 +49,8 @@ changes small so upstream releases merge cleanly; upstream's documentation appli
 - **Refusal fallback.** If a safeguard refuses a turn, that conversation moves to
   `claude-opus-5` on the same subscription,
   rebuilt from ARTEX's own history without the refused reply.
-- **Usage panel.** The dashboard shows the five-hour, weekly and Fable weekly windows.
+- **Usage panel.** The dashboard shows each subscription login's five-hour, weekly and other
+  usage windows, read from the rate-limit reports that come with every Claude response.
 
 ![One tool-use turn and its continuation](docs/diagrams/claude-bridge-sequence.svg)
 
@@ -64,7 +65,6 @@ git clone https://github.com/cos7/ARTEX-claude-bughunter.git
 cd ARTEX-claude-bughunter
 cp .env.example .env
 #   POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN   as upstream
-#   ARTEX_CLAUDE_LOGIN_FILE=...             optional: host ~/.claude/.credentials.json, for the usage panel
 docker compose build artex artex-runner
 docker compose --profile build-only build artex-worker artex-egress-proxy
 docker compose up -d

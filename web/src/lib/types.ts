@@ -2005,41 +2005,43 @@ export interface InterceptPendingSummary {
   agents: { agent_name: string; count: number }[];
 }
 
-// GET /api/llm/claude-usage: the Claude subscription's usage windows, read
-// server-side from the Claude OAuth usage endpoint and cached briefly.
+// GET /api/llm/claude-usage: the latest rate-limit reading of each Claude
+// subscription window, per login, from the claude-oauth responses since the
+// server started.
 export interface ClaudeUsageWindow {
-  /** False when Claude did not report the window: show it as unavailable, not 0%. */
-  available: boolean;
-  /** Percent used, 0-100. */
+  /** five_hour, seven_day, seven_day_opus, seven_day_sonnet, ... */
+  window: string;
+  /** Fraction of the limit used, 0..1; null when not reported or reset since. */
   utilization: number | null;
   /** RFC 3339 UTC. */
   resets_at: string | null;
-  /** Server display name of a model-scoped window (e.g. "Fable"). */
-  label?: string;
+  status?: "allowed" | "allowed_warning" | "rejected";
+  /** The window has reset since this reading. */
+  reset: boolean;
+  using_overage: boolean;
+  overage_status?: string;
+  observed_at: string;
 }
 
-export type ClaudeUsageReason =
-  | "no_credentials"
-  | "login_expired"
-  | "unauthorized"
-  | "forbidden"
-  | "rate_limited"
-  | "upstream_error"
-  | "network_error";
+export interface ClaudeUsageHold {
+  reason: string;
+  window?: string;
+  /** When new calls are accepted again (RFC 3339 UTC). */
+  until: string;
+  resets_at: string | null;
+}
+
+export interface ClaudeUsageCredential {
+  /** Login key ("token:" + hash prefix), not the token. */
+  credential: string;
+  /** Names of the claude-oauth profiles saved with this login. */
+  profiles: string[];
+  hold: ClaudeUsageHold | null;
+  windows: ClaudeUsageWindow[];
+}
 
 export interface ClaudeUsage {
-  /** "ok": windows hold data (stale when the latest attempt failed); "unavailable": none. */
-  status: "ok" | "unavailable";
-  reason?: ClaudeUsageReason;
-  error?: string;
-  source?: "env" | "login";
-  stale: boolean;
-  fetched_at: string | null;
-  checked_at: string | null;
-  next_refresh_at: string | null;
-  windows: {
-    five_hour: ClaudeUsageWindow;
-    seven_day: ClaudeUsageWindow;
-    fable: ClaudeUsageWindow;
-  };
+  /** Share of a window at which new work stops. */
+  stop: number;
+  credentials: ClaudeUsageCredential[];
 }

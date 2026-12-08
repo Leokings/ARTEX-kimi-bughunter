@@ -197,7 +197,6 @@ def deployment() -> Svg:
     tg = s.rbox("tg", 740, 105, 240, 64, "test targets", ["approved task scope"], fill=C_EXT)
 
     login = s.rbox("login", 40, 250, 260, 90, "Claude login", ["claude setup-token", "-> profile token field"], fill=C_HOST)
-    cred = s.rbox("cred", 40, 420, 260, 90, "CLI login file", ["~/.claude/.credentials.json", "optional: usage panel"], fill=C_HOST)
     web = s.rbox("web", 40, 590, 260, 90, "browser", ["ARTEX console", "LLM profiles · dashboard"], fill=C_HOST)
 
     cli = s.rbox("cli", 420, 280, 260, 70, "Claude Code CLI", ["one per conversation"], fill=C_SIDECAR)
@@ -223,7 +222,6 @@ def deployment() -> Svg:
     s.edge([(panel["r"], 618), (pg["x"], 618)])
     # what the host provides
     s.edge([(login["r"], 315), (cli["x"], 315)], label="token", lpos=(306, 309))
-    s.edge([(cred["r"], 485), (panel["x"], 485)], dashed=True, label="read-only", lpos=(306, 479))
     s.edge([(web["r"], 615), (panel["x"], 615)], label="HTTPS", lpos=(306, 609))
     return s
 

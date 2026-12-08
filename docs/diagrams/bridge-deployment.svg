@@ -51,10 +51,6 @@
 <text x="170.0" y="276.0" class="h" text-anchor="middle">Claude login</text>
 <text x="170.0" y="300.0" class="ms" text-anchor="middle">claude setup-token</text>
 <text x="170.0" y="317.0" class="ms" text-anchor="middle">-&gt; profile token field</text>
-<rect x="40" y="420" width="260" height="90" rx="8" fill="#f9dcd8" stroke="#4a4a4a" stroke-width="1.2"/>
-<text x="170.0" y="446.0" class="h" text-anchor="middle">CLI login file</text>
-<text x="170.0" y="470.0" class="ms" text-anchor="middle">~/.claude/.credentials.json</text>
-<text x="170.0" y="487.0" class="ms" text-anchor="middle">optional: usage panel</text>
 <rect x="40" y="590" width="260" height="90" rx="8" fill="#f9dcd8" stroke="#4a4a4a" stroke-width="1.2"/>
 <text x="170.0" y="616.0" class="h" text-anchor="middle">browser</text>
 <text x="170.0" y="640.0" class="ms" text-anchor="middle">ARTEX console</text>
@@ -96,8 +92,6 @@
 <path d="M680.0,618.0 L740.0,618.0" fill="none" stroke="#4a4a4a" stroke-width="1.2" marker-end="url(#open)"/>
 <path d="M300.0,315.0 L420.0,315.0" fill="none" stroke="#4a4a4a" stroke-width="1.2" marker-end="url(#open)"/>
 <text x="306.0" y="309.0" class="lbl" text-anchor="start">token</text>
-<path d="M300.0,485.0 L420.0,485.0" fill="none" stroke="#4a4a4a" stroke-width="1.2" stroke-dasharray="6 4" marker-end="url(#open)"/>
-<text x="306.0" y="479.0" class="lbl" text-anchor="start">read-only</text>
 <path d="M300.0,615.0 L420.0,615.0" fill="none" stroke="#4a4a4a" stroke-width="1.2" marker-end="url(#open)"/>
 <text x="306.0" y="609.0" class="lbl" text-anchor="start">HTTPS</text>
 </svg>

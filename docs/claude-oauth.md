@@ -129,67 +129,48 @@ times and then reported, never handed to another profile.
 
 ### Usage panel on the dashboard
 
-The dashboard's *Claude subscription usage* panel shows the five-hour window,
-the weekly window and the Fable weekly window: percent used, when each resets,
-and when the reading was taken. It polls every 30 seconds and on window focus.
-The data comes from `GET /api/llm/claude-usage` (any signed-in user), which
-the backend answers from Claude's OAuth usage endpoint
-(`https://api.anthropic.com/api/oauth/usage`). That endpoint requires the
-`user:profile` scope, which an interactive `claude` login has and a
-`claude setup-token` token does not (it answers 403
-`oauth_scope_insufficient`). The backend therefore reads the token from, in
-order:
+The dashboard's *Claude subscription usage* panel shows, for each token that
+has been used, the latest reading of each usage window: percent used, time
+until reset and when the reading arrived. The readings are the rate-limit
+reports the CLI sends with Claude responses (the same reports the hold above
+acts on); the sidecar relays them and the backend keeps the latest one per
+token and window in memory. The panel makes no requests of its own and uses
+no quota.
 
-1. the Claude CLI login file named by `ARTEX_CLAUDE_LOGIN_FILE` (a
-   `.credentials.json`), if it holds a login;
-2. the server's `CLAUDE_CODE_OAUTH_TOKEN` if set, otherwise the machine login
-   in `$CLAUDE_CONFIG_DIR/.credentials.json` (default
-   `~/.claude/.credentials.json`). This order is the panel's only; model calls
-   never use a machine login.
+Each token is listed under the names of the claude-oauth profiles saved with
+it. The five-hour and weekly windows are always listed (*No data yet* until a
+report for them arrives); other windows (per-model weekly, extra usage) appear
+once reported. Since the CLI reports a window when its state changes, not on
+every request, a reading can be some minutes old; a window whose reset time has
+passed shows as reset rather than with its old figure. Rows at or past 90% are
+highlighted, and a held token shows *Paused until* with the hold's end. The
+readings start empty when the server starts: the panel fills in after the
+first Claude call.
 
-With Docker, set `ARTEX_CLAUDE_LOGIN_FILE` in `.env` to the host's login file
-(for example `C:/Users/you/.claude/.credentials.json` or
-`/home/you/.claude/.credentials.json`): compose mounts it read-only at
-`/run/artex/claude-login.json` and the panel reads it there on every refresh.
-Left unset, `/dev/null` is mounted and the panel uses the second source.
-ARTEX only reads the file. Its access token lasts a few hours and the `claude`
-CLI on the host refreshes it when it runs; once it has expired the panel keeps
-the last reading, marked stale, and says the login has expired. Model calls
-are not affected: they use the profile's token.
-
-The request goes through the claude-oauth profile's proxy, if one is set. The
-token stays on the server and is never logged.
+`GET /api/llm/claude-usage` (any signed-in user) returns them; no token is
+returned or logged:
 
 ```jsonc
 {
-  "status": "ok",              // "ok": windows hold data; "unavailable": none
-  "reason": "rate_limited",    // only when the latest attempt failed; also no_credentials,
-                               // login_expired, unauthorized, forbidden, upstream_error, network_error
-  "error": "usage endpoint returned HTTP 429: ...",
-  "source": "env",             // env | login
-  "stale": true,               // windows are from an earlier successful read
-  "fetched_at": "2026-12-06T18:00:00Z",
-  "checked_at": "2026-12-06T18:01:00Z",
-  "next_refresh_at": "2026-12-06T19:01:00Z",
-  "windows": {
-    "five_hour": {"available": true, "utilization": 37, "resets_at": "2026-12-06T21:00:00Z"},
-    "seven_day": {"available": true, "utilization": 12.5, "resets_at": "2026-12-10T08:00:00Z"},
-    "fable": {"available": false, "utilization": null, "resets_at": null}
-  }
+  "stop": 0.9,                         // share of a window at which new work stops
+  "credentials": [{
+    "credential": "token:3f9a1c0d5e7b2a64",   // ClaudeCredentialKey, not the token
+    "profiles": ["Claude Max", "Claude planner"],
+    "hold": null,                      // or {"reason":"near_limit","window":"seven_day",
+                                       //     "until":"...","resets_at":"..."}
+    "windows": [
+      {"window": "five_hour", "utilization": 0.37, "resets_at": "2026-12-08T21:00:00Z",
+       "status": "allowed", "reset": false, "using_overage": false,
+       "observed_at": "2026-12-08T18:02:11Z"},
+      {"window": "seven_day", "utilization": null, "resets_at": null,
+       "reset": true, "using_overage": false, "observed_at": "2026-12-01T09:40:00Z"}
+    ]
+  }]
 }
 ```
 
-`utilization` is a percentage (0-100). A window Claude does not report is
-`available: false` and shows as unavailable, not as 0%. The rows map from the
-upstream `five_hour`, `seven_day` and the `limits[]` entry with
-`kind: "weekly_scoped"` and `scope.model.display_name: "Fable"` (its
-`percent`), the fields the Claude CLI's own `/usage` screen reads. The backend
-reads upstream at most once a minute however many dashboards are open, and the
-endpoint rate-limits hard: after a 429 it waits for `Retry-After` (capped at an
-hour), and after a 401 or 403 for five minutes, and serves the last good
-reading marked stale in the meantime. With only a `claude setup-token` token
-the panel shows the 403 and how to fix it (`ARTEX_CLAUDE_LOGIN_FILE`).
-The task holds described above do not depend on this panel.
+`utilization` is a fraction (0..1), null when the report had no figure or the
+window has reset since.
 
 ## When a safeguard refuses a turn
 

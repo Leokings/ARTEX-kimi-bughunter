@@ -12,7 +12,7 @@ UML 图在 `docs/diagrams/`，由 `gen_bridge_diagrams.py` 生成；要改图就
 
 | 图 | 内容 | 嵌在 |
 |---|---|---|
-| `bridge-deployment.svg` | 哪些在宿主机、哪些在 Docker：`artex` 容器里有面板、sidecar 和 CLI；runner、每个任务的 worker 和出口代理、postgres 也在 Docker 里；宿主机上只有 Claude 登录（`claude setup-token` 或 CLI 登录文件），上面是 Anthropic API 和测试目标 | 第 2 节 |
+| `bridge-deployment.svg` | 哪些在宿主机、哪些在 Docker：`artex` 容器里有面板、sidecar 和 CLI；runner、每个任务的 worker 和出口代理、postgres 也在 Docker 里；宿主机上只有 `claude setup-token` 拿到的 Claude 令牌（粘贴进 profile），上面是 Anthropic API 和测试目标 | 第 2 节 |
 | `claude-bridge-classes.svg` | 主要的类：Go 侧 provider / session / host / quota，Node 侧 Bridge / Session | 第 2 节 |
 | `claude-bridge-sequence.svg` | 一次工具调用：第一次调用，然后续接 | 第 4 节 |
 | `claude-bridge-states.svg` | 订阅挂起和任务等待 | 第 8 节 |
@@ -241,6 +241,6 @@ sidecar 只挑这些声明过的字段，检查类型，改成下划线命名，
 - **不生效的 profile 设置**：速率限制、自定义 session header、自定义 User-Agent、temperature、stop sequences、连接重试（CLI 自己重试）。
 - **录制**：开了 LLM 录制时，记下的是发给 sidecar 的协议命令和 sidecar 的事件行，不是和 API 之间的 HTTP 往来；CLI 实际的请求体、状态码、内部重试对 ARTEX 不可见。
 - **资源**：每个活会话是一个 Claude Code CLI 进程，并行 worker 就是并行的 CLI 进程。
-- **额度信息是被动的**：只在 CLI 发 `rate_limit_event` 时才有（状态变化时才发，不是每个请求），没有数字的警告不处理。SDK 有个实验性的 `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()` 能不花请求读到各窗口用量和重置时间，类型里明说不要依赖，所以没用；它稳定后可以在恢复前先查一次窗口，而不是靠一次被拒的调用去探。
+- **额度信息是被动的**：只在 CLI 发 `rate_limit_event` 时才有（状态变化时才发，不是每个请求），没有数字的警告不处理。仪表盘的用量面板也只用这些事件，所以读数可能晚几分钟，服务启动后第一次调用 Claude 之前是空的。SDK 有个实验性的 `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET()` 能不花请求读到各窗口用量和重置时间，类型里明说不要依赖，所以没用；它稳定后可以在恢复前先查一次窗口，而不是靠一次被拒的调用去探。
 - **订阅等待按任务停**：一个任务里只要有一个角色碰到订阅上限，整个任务的 planner 和 worker 都停，哪怕某个角色绑的是 API key profile。
 - **手动恢复解除的是整个进程的挂起**；挂起原因是额外用量时，手动恢复后的调用会花额外用量。
