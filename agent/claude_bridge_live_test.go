@@ -32,6 +32,9 @@ func TestClaudeBridgeLive(t *testing.T) {
 	if os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE") != "1" {
 		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE=1 to run against the real service")
 	}
+	if claudeServerToken() == "" {
+		t.Skip("set CLAUDE_CODE_OAUTH_TOKEN to a `claude setup-token` token")
+	}
 	model := os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_MODEL")
 	if model == "" {
 		model = "haiku"
@@ -215,4 +218,102 @@ func assertOnlyHostTools(t *testing.T, p *claudeBridgeProvider, key string, want
 		}
 	}
 	t.Logf("session %s: model %s, tools %v", s.id, model, tools)
+}
+
+func TestClaudeBridgeLiveModels(t *testing.T) {
+	if os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE") != "1" {
+		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE=1 to run against the real service")
+	}
+	h := newBridgeHost(defaultBridgeLaunch, time.Hour, 4)
+	t.Cleanup(h.close)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var logins []struct{ name, token string }
+	if claudeServerToken() != "" {
+		logins = append(logins, struct{ name, token string }{"server token", ""})
+	}
+	if tok := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN")); tok != "" {
+		logins = append(logins, struct{ name, token string }{"profile token", tok})
+	}
+	if len(logins) == 0 {
+		t.Skip("set CLAUDE_CODE_OAUTH_TOKEN or ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN to a `claude setup-token` token")
+	}
+	for _, l := range logins {
+		start := time.Now()
+		models, err := h.listModels(ctx, l.token, "")
+		if err != nil {
+			t.Fatalf("%s: %v", l.name, err)
+		}
+		values := make([]string, 0, len(models))
+		for _, m := range models {
+			values = append(values, m.Value)
+		}
+		t.Logf("%s: %d models in %v: %v", l.name, len(models), time.Since(start).Round(time.Millisecond), values)
+		if len(models) == 0 || models[0].DisplayName == "" {
+			t.Fatalf("%s: no usable model list: %+v", l.name, models)
+		}
+	}
+}
+
+func TestClaudeBridgeLiveProfileToken(t *testing.T) {
+	if os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE") != "1" {
+		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE=1 to run against the real service")
+	}
+	tok := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN"))
+	if tok == "" {
+		t.Skip("set ARTEX_CLAUDE_BRIDGE_LIVE_TOKEN to a `claude setup-token` token")
+	}
+	model := os.Getenv("ARTEX_CLAUDE_BRIDGE_LIVE_MODEL")
+	if model == "" {
+		model = "haiku"
+	}
+	h := newBridgeHost(defaultBridgeLaunch, time.Hour, 4)
+	t.Cleanup(h.close)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	req := llm.CompletionRequest{System: []string{"Reply with exactly the word PONG."}, Messages: []llm.Message{llm.UserText("Reply with exactly the word PONG.")}, Thinking: "disabled", MaxTokens: 256}
+
+	const bogus = "sk-ant-oat01-NOT-A-REAL-TOKEN-0000000000000000000000000000000000000000000000000000000000"
+	bad, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", bogus, ""), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = bridgeCall(ctx, bad, req)
+	if err == nil {
+		t.Fatal("a made-up token was accepted: the session did not use the profile token")
+	}
+	if strings.Contains(err.Error(), "NOT-A-REAL-TOKEN") {
+		t.Fatal("the token reached an error text")
+	}
+	t.Logf("made-up token: auth error=%v: %v", IsClaudeAuthError(err), err)
+	if !IsClaudeAuthError(err) {
+		t.Fatalf("a made-up token must fail as a login error, got %v", err)
+	}
+
+	good, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", model, "", tok, ""), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, capt := llmrec.NewCapture(ctx)
+	start := time.Now()
+	msg, stop, usage, err := bridgeCall(cctx, good, req)
+	if err != nil {
+		if strings.Contains(err.Error(), tok) {
+			t.Fatal("the token reached an error text")
+		}
+		t.Fatalf("profile token: %v", err)
+	}
+	t.Logf("profile token: %q in %v, stop=%s, usage=%+v", msg.Text(), time.Since(start).Round(time.Millisecond), stop, usage)
+	if !strings.Contains(msg.Text(), "PONG") {
+		t.Fatalf("reply %q", msg.Text())
+	}
+	raw := capt.RawRequest()
+	if strings.Contains(raw, tok) || !strings.Contains(raw, `"oauth_token":"\u003credacted\u003e"`) {
+		t.Fatalf("the raw capture must carry the open command with the token redacted (%d bytes, token present: %v, open: %v)", len(raw), strings.Contains(raw, tok), strings.Contains(raw, `"type":"open"`))
+	}
+	for _, a := range capt.Attempts() {
+		if strings.Contains(a.Body, tok) {
+			t.Fatal("the raw response capture carries the token")
+		}
+	}
 }

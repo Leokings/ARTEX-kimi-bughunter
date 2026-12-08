@@ -19,9 +19,9 @@ import (
 	"github.com/Autumn-27/norma/transcript"
 )
 
-// The claude-oauth format runs the model through a Claude subscription login
-// instead of an API key. The subscription login is only usable through the
-// Claude Code binary, which the Claude Agent SDK (TypeScript) drives, so this
+// The claude-oauth format runs the model through a Claude subscription token
+// (`claude setup-token`) instead of an API key. The token is only usable
+// through the Claude Code binary, which the Claude Agent SDK (TypeScript) drives, so this
 // provider drives the SDK through a Node
 // sidecar (sidecar/claude-bridge, protocol in its PROTOCOL.md).
 //
@@ -38,15 +38,18 @@ import (
 
 // bridgeProtocolVersion must match the sidecar's PROTOCOL_VERSION. Version 3
 // added turn error kind refusal: a version 2 sidecar reports a refused reply as
-// an ordinary turn, so this host refuses to run with one.
-const bridgeProtocolVersion = 3
+// an ordinary turn, so this host refuses to run with one. Version 4 added the
+// required per-session oauth_token and the models command: a version 3 sidecar
+// would ignore the token and run on its own login.
+const bridgeProtocolVersion = 4
 
 // defaultClaudeOAuthModel and defaultClaudeOAuthEffort apply to every role
 // whose profile (or ARTEX_LLM_MODEL / reasoning effort) leaves them unset:
 // planning and exploitation need the strongest model, and a subscription has
 // no per-token price to trade against. An explicit choice in a profile wins.
+// "opus" is the Claude CLI's alias for the newest Opus model.
 const (
-	defaultClaudeOAuthModel  = "claude-opus-5-5"
+	defaultClaudeOAuthModel  = "opus"
 	defaultClaudeOAuthEffort = "high"
 )
 
@@ -69,6 +72,7 @@ type bridgeSessionOptions struct {
 	Effort          string          `json:"effort,omitempty"`
 	MaxOutputTokens int             `json:"max_output_tokens,omitempty"`
 	Proxy           string          `json:"proxy,omitempty"`
+	OAuthToken      string          `json:"oauth_token,omitempty"`
 }
 
 type bridgeOpenCmd struct {
@@ -99,6 +103,10 @@ type claudeBridgeProvider struct {
 	thinking string // profile thinking switch: "", "enabled" or "disabled"
 	effort   string
 	proxy    string
+	// token is the profile's setup-token ("" = the server's); credential its
+	// ClaudeCredentialKey, which keys the quota hold and the session digest.
+	token      string
+	credential string
 
 	// refusalFallback is the model a refused conversation moves to
 	// (ARTEX_CLAUDE_BRIDGE_REFUSAL_FALLBACK); "" when that is off.
@@ -172,18 +180,27 @@ func newClaudeOAuthProvider(c Config) (llm.Provider, error) {
 	return newClaudeBridgeProvider(c, sharedBridgeHost())
 }
 
+func validateClaudeBridgeProxy(proxy string) error {
+	if proxy == "" {
+		return nil
+	}
+	// Never quote the proxy: it may carry credentials.
+	u, err := url.Parse(proxy)
+	if err != nil || u.Host == "" {
+		return errors.New("claude-oauth: proxy address is not a valid URL")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("claude-oauth: the Claude CLI supports http and https proxies only")
+	}
+	return nil
+}
+
 func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider, error) {
 	proxy := strings.TrimSpace(c.Proxy)
-	if proxy != "" {
-		// Never quote the proxy: it may carry credentials.
-		u, err := url.Parse(proxy)
-		if err != nil || u.Host == "" {
-			return nil, errors.New("claude-oauth: proxy address is not a valid URL")
-		}
-		if u.Scheme != "http" && u.Scheme != "https" {
-			return nil, errors.New("claude-oauth: the Claude CLI supports http and https proxies only")
-		}
+	if err := validateClaudeBridgeProxy(proxy); err != nil {
+		return nil, err
 	}
+	token := strings.TrimSpace(c.APIKey)
 	effort := strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
 	switch {
 	case effort == "":
@@ -201,6 +218,8 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 		thinking:        strings.TrimSpace(c.ThinkingType),
 		effort:          effort,
 		proxy:           proxy,
+		token:           token,
+		credential:      ClaudeCredentialKey(token),
 		refusalFallback: claudeRefusalFallbackFromEnv(),
 		sessions:        map[string]*bridgeSession{},
 		gone:            map[string]bridgeGone{},
@@ -211,8 +230,8 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 // sessionOptions maps the request and profile onto SDK options. Temperature,
 // stop sequences and the cache boundary have no SDK equivalent. The model is
 // the profile's; run replaces it with the refusal fallback where one applies.
-func (p *claudeBridgeProvider) sessionOptions(req llm.CompletionRequest) bridgeSessionOptions {
-	o := bridgeSessionOptions{Model: p.model, Effort: p.effort, MaxOutputTokens: req.MaxTokens, Proxy: p.proxy}
+func (p *claudeBridgeProvider) sessionOptions(req llm.CompletionRequest, token string) bridgeSessionOptions {
+	o := bridgeSessionOptions{Model: p.model, Effort: p.effort, MaxOutputTokens: req.MaxTokens, Proxy: p.proxy, OAuthToken: token}
 	var segs []string
 	for _, s := range req.System {
 		if s = strings.TrimSpace(s); s != "" {
@@ -285,14 +304,18 @@ func (p *claudeBridgeProvider) run(ctx context.Context, req llm.CompletionReques
 	if len(hist) == 0 {
 		return errors.New("claude-oauth: the request has no messages")
 	}
-	opts := p.sessionOptions(req)
+	token, err := resolveClaudeToken(p.token)
+	if err != nil {
+		return err
+	}
+	opts := p.sessionOptions(req, token)
 	digests := bridgeHistoryDigests(hist)
 	key := transcript.SessionIDFrom(ctx)
 	persistent := key != "" && len(req.Tools) > 0
 	capt := llmrec.CaptureFrom(ctx)
-	// The subscription is held (used up, near its limit, or on extra usage):
-	// no new turn starts. Turns already running were left to finish.
-	if held := p.host.quota.check(time.Now()); held != nil {
+	// The login is held (used up, near its limit, or on extra usage): no new
+	// turn starts. Turns already running were left to finish.
+	if held := p.host.quotas.of(p.credential).check(time.Now()); held != nil {
 		return held
 	}
 	// In-place retries. The failed session is always forgotten by then, so
@@ -327,7 +350,7 @@ func (p *claudeBridgeProvider) run(ctx context.Context, req llm.CompletionReques
 			return err
 		}
 		opts.Model = p.callModel(key, override)
-		fp := bridgeOptionsDigest(opts)
+		fp := bridgeOptionsDigest(opts, p.credential)
 		t := p.plan(key, persistent, proc.gen, fp, opts, hist, digests, retryWhy)
 		retry, stopped, err := p.turn(ctx, proc, t, digests, capt, yield, &prog)
 		if stopped || err == nil {
@@ -469,13 +492,12 @@ func (p *claudeBridgeProvider) turn(ctx context.Context, proc *bridgeProc, t bri
 		return "the sidecar exited", false, err
 	}
 	defer p.host.unsubscribe(s.id, sub)
-	if body, merr := json.Marshal(t.cmd); merr == nil {
-		capt.SetRequest(string(body))
-	}
+	capt.SetRequest(bridgeCaptureBody(t.cmd))
 	if !t.cont {
 		s.mu.Lock()
 		s.opened = true
 		s.mu.Unlock()
+		p.host.bindCredential(proc.gen, s.id, p.credential)
 	}
 	if err := proc.send(t.cmd); err != nil {
 		p.forget(s, "the sidecar exited")
@@ -535,9 +557,9 @@ func (p *claudeBridgeProvider) turn(ctx context.Context, proc *bridgeProc, t bri
 			p.forget(s, "turn failed: "+be.Kind) // the sidecar closes a session whose turn failed
 			status = be.Status
 			if be.Kind == "quota_exhausted" {
-				// Hold the subscription until the window resets: every other
-				// session's next call stops too, instead of each finding out.
-				return "", false, p.host.quota.exhausted(be, time.Now())
+				// Hold the login until the window resets: every other session
+				// on the same token stops too, instead of each finding out.
+				return "", false, p.host.quotas.of(p.credential).exhausted(be, time.Now())
 			}
 			if bridgeLocalFailure(be.Kind) || (t.cont && be.Kind == "bad_request") {
 				return "previous attempt failed: " + be.Kind, false, be.err()
@@ -730,7 +752,7 @@ func (e *bridgeError) err() error {
 		}
 		return fmt.Errorf("claude-oauth: status 402: Claude subscription usage limit reached (%s)", detail)
 	case "auth":
-		return fmt.Errorf("claude-oauth: status 401: Claude login missing or invalid (%s); log in with the claude CLI on this host or set CLAUDE_CODE_OAUTH_TOKEN", msg)
+		return &ClaudeAuthError{msg: fmt.Sprintf("claude-oauth: status 401: Claude token rejected or missing (%s); paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field, or set CLAUDE_CODE_OAUTH_TOKEN for the server", msg)}
 	case "refusal":
 		return newBridgeRefusalError(e)
 	}
@@ -738,6 +760,31 @@ func (e *bridgeError) err() error {
 		return fmt.Errorf("claude-oauth: status %d: %s: %s", e.Status, e.Kind, msg)
 	}
 	return fmt.Errorf("claude-oauth: %s: %s", e.Kind, msg)
+}
+
+// ClaudeAuthError is a 401 of a claude-oauth call or model list: no token, or
+// one Claude rejected.
+type ClaudeAuthError struct{ msg string }
+
+func (e *ClaudeAuthError) Error() string { return e.msg }
+
+func IsClaudeAuthError(err error) bool {
+	var ae *ClaudeAuthError
+	return errors.As(err, &ae)
+}
+
+// bridgeCaptureBody is the command as the raw-request capture records it, with
+// the token redacted.
+func bridgeCaptureBody(cmd any) string {
+	if open, ok := cmd.(bridgeOpenCmd); ok && open.Options.OAuthToken != "" {
+		open.Options.OAuthToken = "<redacted>"
+		cmd = open
+	}
+	body, err := json.Marshal(cmd)
+	if err != nil {
+		return ""
+	}
+	return string(body)
 }
 
 type bridgeUsage struct {

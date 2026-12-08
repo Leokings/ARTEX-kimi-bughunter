@@ -89,22 +89,35 @@ func TestClaudeQuotaHoldLifecycle(t *testing.T) {
 	}
 }
 
-// The server seeds the process-wide hold from persisted waits at startup and
-// lifts it when the operator resumes by hand.
+// The server seeds a login's hold from persisted waits at startup and lifts it
+// when the operator resumes by hand.
 func TestClaudeSubscriptionHoldSeedAndRelease(t *testing.T) {
-	q := sharedBridgeHost().quota
+	token := ClaudeCredentialKey("sk-ant-oat01-SEED-TESTONLY")
+	q := sharedBridgeHost().quotas.of(token)
+	login := sharedBridgeHost().quotas.of("")
 	t.Cleanup(q.release)
+	t.Cleanup(login.release)
 	until := time.Now().Add(time.Hour)
-	HoldClaudeSubscription(until, "seven_day")
+	HoldClaudeSubscription(token, until, "seven_day")
 	h := q.check(time.Now())
-	if h == nil || h.Reason != ClaudeQuotaManual || !h.Until.Equal(until) || h.LimitType != "seven_day" || !IsQuotaExhaustedMessage(h.Error()) {
+	if h == nil || h.Reason != ClaudeQuotaManual || !h.Until.Equal(until) || h.LimitType != "seven_day" || !IsQuotaExhaustedMessage(h.Error()) || h.Credential != token {
 		t.Fatalf("seeded hold %+v", h)
 	}
-	ReleaseClaudeSubscription()
+	if ClaudeSubscriptionHold("") != nil || ClaudeSubscriptionHold(ClaudeCredentialKey("sk-ant-oat01-OTHER-TESTONLY")) != nil {
+		t.Fatal("seeding one login held another")
+	}
+	if ClaudeSubscriptionHold(token) == nil {
+		t.Fatal("ClaudeSubscriptionHold does not report the seeded hold")
+	}
+	HoldClaudeSubscription("", until, "")
+	ReleaseClaudeSubscription(token)
 	if q.check(time.Now()) != nil {
 		t.Fatal("release left the hold")
 	}
-	HoldClaudeSubscription(time.Now().Add(-time.Minute), "")
+	if login.check(time.Now()) == nil {
+		t.Fatal("releasing one login released another")
+	}
+	HoldClaudeSubscription(token, time.Now().Add(-time.Minute), "")
 	if q.check(time.Now()) != nil {
 		t.Fatal("a wait that already ended must not hold")
 	}
@@ -116,6 +129,68 @@ func TestClaudeQuotaStopFromEnv(t *testing.T) {
 		if got := claudeQuotaStopFromEnv(); got != want {
 			t.Fatalf("%q: got %v want %v", raw, got, want)
 		}
+	}
+}
+
+// A credential key names a login without revealing its token.
+func TestClaudeCredentialKey(t *testing.T) {
+	const tok = "sk-ant-oat01-KEY-TESTONLY"
+	k := ClaudeCredentialKey(tok)
+	if ClaudeCredentialKey("") != "login" || ClaudeCredentialKey("  ") != "login" {
+		t.Fatal("no profile token is the server's token")
+	}
+	if k != ClaudeCredentialKey(" "+tok+" ") || k == ClaudeCredentialKey(tok+"x") || !strings.HasPrefix(k, "token:") || len(k) != len("token:")+16 {
+		t.Fatalf("key %q", k)
+	}
+	if strings.Contains(k, "TESTONLY") || strings.Contains(k, "sk-ant") {
+		t.Fatalf("the key reveals the token: %q", k)
+	}
+}
+
+// A hold stops the sessions of its own token only.
+func TestClaudeBridgeHoldsArePerLogin(t *testing.T) {
+	h, _ := newFakeBridgeHost(t, time.Hour)
+	mk := func(token string) *claudeBridgeProvider {
+		p, err := newClaudeBridgeProvider(ConfigFrom("claude-oauth", "haiku", "", token, ""), h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b, server := mk("sk-ant-oat01-ACCOUNT-A-TESTONLY"), mk("sk-ant-oat01-ACCOUNT-B-TESTONLY"), mk("")
+	tools := []llm.ToolSchema{bridgeLookupTool}
+	call := func(p *claudeBridgeProvider, key, directive string) error {
+		_, _, _, err := bridgeCall(transcript.WithSessionID(context.Background(), key), p, llm.CompletionRequest{Messages: []llm.Message{llm.UserText(directive)}, Tools: tools})
+		return err
+	}
+	err := call(a, "exp1-worker-pa", "quota")
+	qe, ok := ClaudeQuotaFrom(err)
+	if !ok || qe.Credential != a.credential {
+		t.Fatalf("quota on A: %v", err)
+	}
+	if strings.Contains(err.Error(), "token:") {
+		t.Fatalf("the credential key leaked into the error text: %v", err)
+	}
+	if _, held := ClaudeQuotaFrom(call(a, "exp1-worker-pa2", "say:again")); !held {
+		t.Fatal("A's other sessions must stop too")
+	}
+	if err := call(b, "exp1-worker-pb", "say:b runs"); err != nil {
+		t.Fatalf("B is another account: %v", err)
+	}
+	if err := call(server, "exp1-worker-ps", "say:server runs"); err != nil {
+		t.Fatalf("the server login is another account: %v", err)
+	}
+	if err := call(b, "exp1-worker-pb2", "warn:0.95"); err != nil {
+		t.Fatalf("the running turn finishes: %v", err)
+	}
+	if _, held := ClaudeQuotaFrom(call(b, "exp1-worker-pb3", "say:next")); !held {
+		t.Fatal("B's rate-limit report did not hold B")
+	}
+	if err := call(server, "exp1-worker-ps2", "say:still runs"); err != nil {
+		t.Fatalf("B's report held the server login: %v", err)
+	}
+	if h.quotas.of(a.credential).check(time.Now()) == nil || h.quotas.of(b.credential).check(time.Now()) == nil || h.quotas.of("").check(time.Now()) != nil {
+		t.Fatal("holds are not per login")
 	}
 }
 
@@ -192,7 +267,7 @@ func TestClaudeBridgeNearLimitAndExtraUsageStopNewTurns(t *testing.T) {
 func TestClaudeOAuthDefaultsToOpusHighEffort(t *testing.T) {
 	h, logPath := newFakeBridgeHost(t, time.Hour)
 	c := ConfigFrom("claude-oauth", "", "", "", "")
-	if c.Model != "claude-opus-5-5" {
+	if c.Model != "opus" {
 		t.Fatalf("default model %q", c.Model)
 	}
 	p, err := newClaudeBridgeProvider(c, h)
@@ -203,7 +278,7 @@ func TestClaudeOAuthDefaultsToOpusHighEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := fakeBridgeCommands(t, logPath)[0].Options
-	if o.Model != "claude-opus-5-5" || o.Effort != "high" {
+	if o.Model != "opus" || o.Effort != "high" {
 		t.Fatalf("open options model %q effort %q", o.Model, o.Effort)
 	}
 	// An explicit choice wins.
@@ -220,7 +295,7 @@ func TestClaudeOAuthDefaultsToOpusHighEffort(t *testing.T) {
 	t.Setenv("ARTEX_LLM_PROVIDER", "claude-oauth")
 	t.Setenv("ARTEX_LLM_MODEL", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
-	if env, ok := FromEnv(); !ok || env.Model != "claude-opus-5-5" {
+	if env, ok := FromEnv(); !ok || env.Model != "opus" {
 		t.Fatalf("env-only setup %+v %v", env, ok)
 	}
 }

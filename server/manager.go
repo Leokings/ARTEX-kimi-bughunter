@@ -81,9 +81,11 @@ type Task struct {
 	llmMu                sync.RWMutex
 	// llmWaitUntil/llmWaitReason: the task is parked until a Claude
 	// subscription window resets (task_llm_wait.go). Zero = not waiting.
-	// Guarded by llmMu; persisted in task_llm_waits.
+	// Guarded by llmMu; persisted in task_llm_waits. llmWaitCred is the
+	// credential key of the held login (claudeCredentialKey).
 	llmWaitUntil  time.Time
 	llmWaitReason string
+	llmWaitCred   string
 	// targetGate is the task's opt-in to the approval gate for asset targets.
 	// Atomic: it is switched through the API while tool calls read it.
 	targetGate  atomic.Bool

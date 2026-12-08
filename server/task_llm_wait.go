@@ -37,14 +37,20 @@ func (t *Task) llmWait() (time.Time, string) {
 	return t.llmWaitUntil, t.llmWaitReason
 }
 
+func (t *Task) llmWaitCredential() string {
+	t.llmMu.RLock()
+	defer t.llmMu.RUnlock()
+	return t.llmWaitCred
+}
+
 func (t *Task) llmWaiting() bool {
 	until, _ := t.llmWait()
 	return !until.IsZero()
 }
 
-func (t *Task) setLLMWait(until time.Time, reason string) {
+func (t *Task) setLLMWait(until time.Time, reason, credential string) {
 	t.llmMu.Lock()
-	t.llmWaitUntil, t.llmWaitReason = until, reason
+	t.llmWaitUntil, t.llmWaitReason, t.llmWaitCred = until, reason, credential
 	t.llmMu.Unlock()
 }
 
@@ -68,7 +74,7 @@ func (s *Server) recordTaskLLMWait(taskID string, t *Task, profileID int64, quot
 	first := !t.llmWaiting()
 	if s.m != nil && s.m.pg != nil {
 		if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
-			inserted, err := s.m.pg.SetTaskLLMWait(n, quota.Until, reason)
+			inserted, err := s.m.pg.SetTaskLLMWait(n, quota.Until, reason, quota.Credential)
 			if err != nil {
 				// The in-memory wait still parks the task now; a restart before
 				// the window resets would probe it once and park it again.
@@ -78,7 +84,7 @@ func (s *Server) recordTaskLLMWait(taskID string, t *Task, profileID int64, quot
 			}
 		}
 	}
-	t.setLLMWait(quota.Until, reason)
+	t.setLLMWait(quota.Until, reason, quota.Credential)
 	if !first {
 		return
 	}
@@ -122,14 +128,18 @@ func orDefault(v, def string) string {
 func (s *Server) endTaskLLMWait(t *Task, why string, manual bool) bool {
 	until, _ := t.llmWait()
 	had := !until.IsZero()
+	credential := t.llmWaitCredential()
 	if s.m != nil && s.m.pg != nil {
 		if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
-			cleared, deadline, err := s.m.pg.ClearTaskLLMWait(n)
+			cleared, stored, deadline, err := s.m.pg.ClearTaskLLMWait(n)
 			if err != nil {
 				log.Printf("[llm-wait] task %s: clear wait: %v", t.ID, err)
 				return false // retried on the next scheduler tick
 			}
 			had = had || cleared
+			if credential == "" {
+				credential = stored
+			}
 			if deadline != nil {
 				// The wait was credited onto the timeout budget, as a pause is.
 				t.updateLifecycle(func(state *taskLifecycleState) { state.DeadlineAt = deadline.Unix() })
@@ -143,9 +153,9 @@ func (s *Server) endTaskLLMWait(t *Task, why string, manual bool) bool {
 		return false
 	}
 	if manual {
-		agent.ReleaseClaudeSubscription()
+		agent.ReleaseClaudeSubscription(credential)
 	}
-	t.setLLMWait(time.Time{}, "")
+	t.setLLMWait(time.Time{}, "", "")
 	lifecycle := t.lifecycleSnapshot()
 	var reopened int64
 	if !isTerminalStatus(lifecycle.Status) && t.Store != nil {
@@ -182,7 +192,7 @@ func (s *Server) resumeDueLLMWaits(now time.Time) {
 }
 
 // restoreTaskLLMWaits reloads persisted waits after a restart, before any task
-// loop runs, and holds the subscription until the latest of them so the first
+// loop runs, and holds each login until the latest of its waits so the first
 // call after startup does not probe a window known to be used up.
 func (s *Server) restoreTaskLLMWaits() {
 	if s.m == nil || s.m.pg == nil {
@@ -193,20 +203,20 @@ func (s *Server) restoreTaskLLMWaits() {
 		log.Printf("[llm-wait] restore waits: %v", err)
 		return
 	}
-	var latest time.Time
+	latest := map[string]time.Time{}
 	for _, w := range waits {
 		t, ok := s.m.Task(strconv.FormatInt(w.TaskID, 10))
 		if !ok {
 			continue
 		}
-		t.setLLMWait(w.Until, w.Reason)
-		if w.Until.After(latest) {
-			latest = w.Until
+		t.setLLMWait(w.Until, w.Reason, w.Credential)
+		if w.Until.After(latest[w.Credential]) {
+			latest[w.Credential] = w.Until
 		}
 		log.Printf("[llm-wait] task %s waits for the Claude subscription until %s", t.ID, w.Until.UTC().Format(time.RFC3339))
 	}
-	if !latest.IsZero() {
-		agent.HoldClaudeSubscription(latest, "")
+	for credential, until := range latest {
+		agent.HoldClaudeSubscription(credential, until, "")
 	}
 }
 

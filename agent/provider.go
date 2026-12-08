@@ -157,8 +157,9 @@ const (
 const FormatOllama llm.Format = "ollama"
 const FormatBedrockGateway llm.Format = "bedrock-gateway"
 
-// FormatClaudeOAuth runs the model on a Claude subscription login through the
-// Claude Agent SDK sidecar (see claude_bridge.go). It has no key and no base URL.
+// FormatClaudeOAuth runs the model on a Claude subscription through the Claude
+// Agent SDK sidecar (see claude_bridge.go). Its key is a `claude setup-token`
+// token (else the server's CLAUDE_CODE_OAUTH_TOKEN); it has no base URL.
 const FormatClaudeOAuth llm.Format = "claude-oauth"
 
 // DefaultOllamaBaseURL is the base of Ollama's OpenAI-compatible endpoint the
@@ -190,8 +191,8 @@ func normalizeOllamaBaseURL(raw string) string {
 }
 
 // NeedsAPIKey reports whether this provider format requires an API key to be
-// usable. Ollama (local server) and claude-oauth (subscription login) are
-// keyless; every other cloud format needs one.
+// usable. Ollama (local server) and claude-oauth (its token may be the
+// server's) are keyless; every other cloud format needs one.
 func (c Config) NeedsAPIKey() bool { return c.Format != FormatOllama && c.Format != FormatClaudeOAuth }
 
 // CompactionWindow returns the model context window in TOKENS for compaction
@@ -307,7 +308,7 @@ func FromEnv() (Config, bool) {
 		}
 	case "claude-oauth":
 		c.Format = FormatClaudeOAuth
-		c.BaseURL = "" // fixed endpoint; the login comes from the machine or CLAUDE_CODE_OAUTH_TOKEN
+		c.BaseURL = "" // fixed endpoint; the token comes from CLAUDE_CODE_OAUTH_TOKEN
 		if c.Model == "" {
 			c.Model = defaultClaudeOAuthModel
 		}
@@ -368,9 +369,9 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		c.BaseURL = strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(c.BaseURL, "/invoke-with-response-stream"), "/invoke"), "/")
 	case "claude-oauth":
 		c.Format = FormatClaudeOAuth
-		// Neither a key nor an endpoint is used: dropping them keeps a value typed
-		// before switching formats from being stored or compared as a route.
-		c.BaseURL, c.APIKey = "", ""
+		// No endpoint is used: dropping it keeps a value typed before switching
+		// formats from being stored or compared as a route. The key is the token.
+		c.BaseURL = ""
 		if c.Model == "" {
 			c.Model = defaultClaudeOAuthModel
 		}

@@ -21,11 +21,12 @@
 // itself; if it says it did, that is a desync.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { McpSdkServerConfigWithInstance, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AccountInfo, McpSdkServerConfigWithInstance, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { sdkEnv } from "./env.js";
+import { oauthToken, sdkEnv } from "./env.js";
 import { bridgeError, classifyAssistantError, classifyText, refusalError, scrub, type RateLimitState } from "./errors.js";
 import { CLI_BUILTIN_TOOLS, MODEL_PREFIX, SERVER_NAME, ToolNameMap } from "./names.js";
 import type { BridgeError, BridgeEvent, RateLimitInfo, SessionOptions, TextBlock, ToolResult } from "./protocol.js";
@@ -41,6 +42,8 @@ export const SESSION_TITLE = "artex-bridge";
 export interface QueryLike extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
   close(): void;
+  supportedModels(): Promise<ModelInfo[]>;
+  accountInfo(): Promise<AccountInfo>;
 }
 
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => QueryLike;
@@ -52,6 +55,8 @@ export interface SessionDeps {
   baseEnv: Readonly<Record<string, string | undefined>>;
   /** Parent of the per-session empty working directories. */
   tmpRoot: string;
+  /** Private CLAUDE_CONFIG_DIR shared by the CLIs of this sidecar. */
+  configDir: string;
   onClosed: (s: Session) => void;
   /** How long a handler without a tool_use_id waits for its streamed block (ms). */
   correlateWaitMs?: number;
@@ -226,7 +231,8 @@ export class Session {
     try {
       rmSync(this.cwd, { recursive: true, force: true });
     } catch {
-      // best effort
+      // EBUSY on Windows while the CLI still holds it: retry in the background.
+      void rm(this.cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
     }
     this.deps.emit({ type: "session_closed", session: this.id, reason });
     this.deps.onClosed(this);
@@ -264,7 +270,7 @@ export class Session {
       // switch): the host owns model switches after a refusal.
       settings: { switchModelsOnFlag: false },
       cwd: this.cwd,
-      env: sdkEnv(this.deps.baseEnv, { proxy: o.proxy, maxOutputTokens: o.max_output_tokens }),
+      env: sdkEnv(this.deps.baseEnv, { oauthToken: oauthToken(o.oauth_token), configDir: this.deps.configDir, proxy: o.proxy, maxOutputTokens: o.max_output_tokens }),
       ...(thinking ? { thinking } : {}),
       ...(o.effort ? { effort: o.effort } : {}),
       stderr: (s: string) => {

@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { after, describe, it } from "node:test";
 import { BUILTIN_TOOL_NAMES, LEGACY_TOOL_NAME_ALIASES, type McpSdkServerConfigWithInstance, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { sdkEnv } from "../src/env.js";
+import { createConfigDir, oauthToken, removeConfigDir, sdkEnv } from "../src/env.js";
 import { scrub } from "../src/errors.js";
+import { modelEntries } from "../src/models.js";
 import { CLI_BUILTIN_TOOLS, ToolNameMap } from "../src/names.js";
 import type { HostTool } from "../src/protocol.js";
 import { rateLimitInfo, SERVER_TIMEOUT_MS } from "../src/session.js";
 import {
   assistantError,
   disposeAll,
+  FAKE_MODELS,
   Harness,
   messageEnd,
   messageStart,
@@ -30,10 +32,12 @@ const LOOKUP: HostTool = {
   input_schema: { type: "object", properties: { city: { type: "string", enum: ["Oslo", "Lima"] } }, required: ["city"], additionalProperties: false },
 };
 
+const TOKEN = `sk-ant-oat01-${"T".repeat(40)}-TESTONLY`;
+
 after(disposeAll);
 
 function openCmd(session: string, turn: string, tools: HostTool[] = [LOOKUP], text = "hello") {
-  return { type: "open", session, turn, options: { model: "haiku", system: "SYSTEM", tools, effort: "low", max_output_tokens: 4096 }, prompt: [{ type: "text", text }] };
+  return { type: "open", session, turn, options: { model: "haiku", system: "SYSTEM", tools, effort: "low", max_output_tokens: 4096, oauth_token: TOKEN }, prompt: [{ type: "text", text }] };
 }
 
 describe("open and plain text turn", () => {
@@ -56,7 +60,7 @@ describe("open and plain text turn", () => {
   });
 
   it("starts the SDK with the hardened options", async () => {
-    const h = new Harness({ ANTHROPIC_API_KEY: "sk-ant-api03-not-real", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", PATH: "/bin", HTTPS_PROXY: "http://inherited:1", ARTEX_SECRET_KEY: "k" });
+    const h = new Harness({ ANTHROPIC_API_KEY: "sk-ant-api03-not-real", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", PATH: "/bin", HTTPS_PROXY: "http://inherited:1", ARTEX_SECRET_KEY: "k", CLAUDE_CONFIG_DIR: "/home/u/.claude" });
     await h.send(openCmd("s1", "t1", [LOOKUP]));
     const q = await h.query();
     const o = q.options;
@@ -89,6 +93,9 @@ describe("open and plain text turn", () => {
     assert.equal(env.ENABLE_TOOL_SEARCH, "false");
     assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "4096");
     assert.equal(env.CLAUDE_AUTO_BACKGROUND_TASKS, undefined);
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(env.CLAUDE_CONFIG_DIR, h.configDir, "the private config directory, never the host user's");
+    assert.equal(env.CLAUDE_SECURESTORAGE_CONFIG_DIR, h.configDir);
     // closing removes the working directory
     await h.send({ type: "close", session: "s1" });
     await h.waitEvent("session_closed");
@@ -565,13 +572,192 @@ describe("error classification", () => {
     assert.ok(!/sk-ant-oat01|abcdefghijklmnop|a@b\.io|eyJhbGci/.test(s), s);
   });
 
-  it("sdkEnv strips every credential and endpoint override", () => {
-    const env = sdkEnv({ ANTHROPIC_BASE_URL: "https://evil", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_OAUTH_TOKEN: "keep", HOME: "/h" }, { proxy: "http://p:3128" });
+  it("sdkEnv strips every credential, endpoint and config-directory override", () => {
+    const env = sdkEnv(
+      {
+        ANTHROPIC_BASE_URL: "https://evil",
+        ANTHROPIC_AUTH_TOKEN: "t",
+        ANTHROPIC_UNIX_SOCKET: "/s",
+        CLAUDE_CODE_USE_BEDROCK: "1",
+        CLAUDE_CODE_OAUTH_TOKEN: "inherited",
+        CLAUDE_CONFIG_DIR: "/home/u/.claude",
+        CLAUDE_SECURESTORAGE_CONFIG_DIR: "",
+        CLAUDE_CODE_REMOTE_SESSION_ID: "r",
+        HOME: "/h",
+      },
+      { oauthToken: TOKEN, configDir: "/tmp/private", proxy: "http://p:3128" },
+    );
     assert.equal(env.ANTHROPIC_BASE_URL, undefined);
     assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
+    assert.equal(env.ANTHROPIC_UNIX_SOCKET, undefined);
     assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
-    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "keep");
+    assert.equal(env.CLAUDE_CODE_REMOTE_SESSION_ID, undefined);
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(env.CLAUDE_CONFIG_DIR, "/tmp/private");
+    assert.equal(env.CLAUDE_SECURESTORAGE_CONFIG_DIR, "/tmp/private");
     assert.equal(env.HTTPS_PROXY, "http://p:3128");
     assert.equal(env.HOME, "/h");
+  });
+});
+
+describe("per-session login", () => {
+  it("hands the session's oauth_token to its CLI and refuses an open without one", async () => {
+    const h = new Harness({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-inherited-server-login", PATH: "/bin" });
+    const withToken = openCmd("s1", "t1", []);
+    await h.send({ ...withToken, options: { ...withToken.options, oauth_token: ` ${TOKEN} ` } });
+    const without = openCmd("s2", "t2", []);
+    await h.send({ ...without, options: { ...without.options, oauth_token: "  " } });
+    const refused = await h.waitEvent("turn_error", (e) => e.session === "s2");
+    assert.equal(refused.turn, "t2");
+    assert.equal(refused.error.kind, "bad_request");
+    assert.match(refused.error.message, /oauth_token/);
+    assert.equal(h.bridge.sessions.has("s2"), false);
+    const q1 = await h.query(0);
+    assert.equal(h.queries.length, 1, "no CLI starts without a token");
+    assert.equal(q1.options.env?.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(q1.options.env?.ANTHROPIC_API_KEY, undefined);
+    q1.emit(assistantError("authentication_failed", `Invalid bearer token ${TOKEN}`));
+    const err = await h.waitEvent("turn_error", (e) => e.session === "s1");
+    assert.equal(err.error.kind, "auth");
+    assert.equal(err.error.status, 401);
+    await h.waitEvent("session_closed", (e) => e.session === "s1");
+    const wire = JSON.stringify(h.events) + h.logs.join("\n");
+    assert.ok(!wire.includes(TOKEN) && !wire.includes("TESTONLY"), wire);
+  });
+
+  it("sdkEnv sets the session token and refuses to run without a token or config directory", () => {
+    assert.equal(sdkEnv({ CLAUDE_CODE_OAUTH_TOKEN: "inherited" }, { oauthToken: ` ${TOKEN} `, configDir: "/tmp/private" }).CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.throws(() => sdkEnv({ CLAUDE_CODE_OAUTH_TOKEN: "inherited" }, { oauthToken: "  ", configDir: "/tmp/private" }), /oauth_token/);
+    assert.throws(() => sdkEnv({}, { oauthToken: TOKEN, configDir: "" }), /config directory/);
+    assert.equal(oauthToken(undefined), "");
+    assert.equal(oauthToken(7), "");
+    assert.equal(oauthToken(` ${TOKEN}\n`), TOKEN);
+  });
+
+  it("creates the private config directory empty and owner-only, and removes it", () => {
+    const dir = createConfigDir(process.env.TMPDIR || process.env.TEMP || "/tmp");
+    try {
+      assert.ok(existsSync(dir) && readdirSync(dir).length === 0);
+      if (process.platform !== "win32") assert.equal(statSync(dir).mode & 0o777, 0o700);
+    } finally {
+      removeConfigDir(dir);
+    }
+    assert.equal(existsSync(dir), false);
+    removeConfigDir(dir);
+  });
+});
+
+describe("models command", () => {
+  it("lists the /model entries from an idle query and cleans up", async () => {
+    const h = new Harness({ CLAUDE_CODE_OAUTH_TOKEN: "inherited", ANTHROPIC_API_KEY: "sk-ant-api03-not-real", HTTPS_PROXY: "http://inherited:1", ARTEX_SECRET_KEY: "k", CLAUDECODE: "1" });
+    await h.send({ type: "models", id: "m1", options: { oauth_token: TOKEN, proxy: "http://p:3128" } });
+    const ev = await h.waitEvent("models");
+    assert.equal(ev.id, "m1");
+    assert.deepEqual(ev.models, [
+      { value: "default", resolved_model: "claude-opus-5-5", display_name: "Default (recommended)", description: "Opus 5.5 · Most capable" },
+      { value: "sonnet", resolved_model: "claude-sonnet-5", display_name: "Sonnet", description: "Sonnet 5 · Everyday tasks" },
+      { value: "claude-opus-4-8", display_name: "Opus 4.8" },
+    ]);
+    const q = await h.query();
+    const o = q.options;
+    assert.deepEqual(o.tools, []);
+    assert.deepEqual(o.settingSources, []);
+    assert.equal(o.persistSession, false);
+    assert.equal(o.mcpServers, undefined);
+    assert.ok(o.disallowedTools?.includes("Bash"));
+    assert.equal(o.env?.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(o.env?.HTTPS_PROXY, "http://p:3128");
+    assert.equal(o.env?.ANTHROPIC_API_KEY, undefined);
+    assert.equal(o.env?.ARTEX_SECRET_KEY, undefined);
+    assert.equal(o.env?.CLAUDECODE, undefined);
+    assert.equal(o.env?.CLAUDE_CONFIG_DIR, h.configDir);
+    assert.equal(o.env?.CLAUDE_SECURESTORAGE_CONFIG_DIR, h.configDir);
+    assert.equal(q.prompts.length, 0);
+    assert.equal(q.closed, true);
+    assert.ok(o.cwd && !existsSync(o.cwd), "the temp working directory is removed");
+    assert.equal(h.bridge.sessions.size, 0);
+    assert.ok(!(JSON.stringify(h.events) + h.logs.join("\n")).includes(TOKEN));
+  });
+
+  it("refuses a models command without a token and starts no CLI", async () => {
+    const h = new Harness({ CLAUDE_CODE_OAUTH_TOKEN: "inherited" });
+    await h.send({ type: "models", id: "m1" });
+    await h.send({ type: "models", id: "m2", options: { oauth_token: " " } });
+    for (const id of ["m1", "m2"]) {
+      const ev = await h.waitEvent("error", (e) => e.id === id);
+      assert.equal(ev.error?.kind, "bad_request");
+      assert.match(ev.message, /oauth_token/);
+    }
+    assert.equal(h.queries.length, 0);
+    assert.equal(h.events.some((e) => e.type === "models"), false);
+  });
+
+  it("reports a missing login as auth (401)", async () => {
+    const h = new Harness();
+    h.fakeAccount = { models: async () => FAKE_MODELS, account: async () => ({ tokenSource: "none", apiProvider: "firstParty" }) };
+    await h.send({ type: "models", id: "m1", options: { oauth_token: TOKEN } });
+    const ev = await h.waitEvent("error");
+    assert.equal(ev.id, "m1");
+    assert.equal(ev.error?.kind, "auth");
+    assert.equal(ev.error?.status, 401);
+    assert.equal(h.events.some((e) => e.type === "models"), false);
+    assert.equal((await h.query()).closed, true);
+  });
+
+  it("classifies and scrubs a failure", async () => {
+    const h = new Harness();
+    h.fakeAccount = {
+      models: async () => {
+        throw new Error(`Invalid API key · Please run /login (${TOKEN})`);
+      },
+      account: async () => ({}),
+    };
+    await h.send({ type: "models", id: "m2", options: { oauth_token: TOKEN } });
+    const ev = await h.waitEvent("error");
+    assert.equal(ev.id, "m2");
+    assert.equal(ev.error?.kind, "auth");
+    assert.ok(!JSON.stringify(ev).includes(TOKEN) && !h.logs.join("\n").includes(TOKEN), JSON.stringify(ev));
+    const q = await h.query();
+    assert.equal(q.closed, true);
+    assert.ok(q.options.cwd && !existsSync(q.options.cwd));
+  });
+
+  it("is bounded by a timeout and still closes the query", async () => {
+    const h = new Harness();
+    h.fakeAccount = { models: () => new Promise(() => undefined), account: async () => ({}) };
+    const started = Date.now();
+    await h.send({ type: "models", id: "m3", options: { oauth_token: TOKEN } });
+    const ev = await h.waitEvent("error");
+    assert.equal(ev.id, "m3");
+    assert.equal(ev.error?.kind, "unknown");
+    assert.match(ev.message, /did not arrive/);
+    assert.ok(Date.now() - started < 3000);
+    const q = await h.query();
+    assert.equal(q.closed, true);
+    assert.ok(q.options.cwd && !existsSync(q.options.cwd));
+  });
+
+  it("ends a running models command on shutdown and cleans up first", async () => {
+    const h = new Harness();
+    h.fakeAccount = { models: () => new Promise(() => undefined), account: async () => ({}) };
+    const sent = h.send({ type: "models", id: "m4", options: { oauth_token: TOKEN } });
+    const q = await h.query();
+    await h.bridge.shutdown();
+    await sent;
+    const ev = await h.waitEvent("error");
+    assert.equal(ev.id, "m4");
+    assert.match(ev.message, /shutting down/);
+    assert.equal(q.closed, true);
+    assert.ok(q.options.cwd && !existsSync(q.options.cwd), "shutdown waits for the cleanup");
+  });
+
+  it("needs an id, and drops malformed entries", async () => {
+    const h = new Harness();
+    await h.send({ type: "models" });
+    const ev = await h.waitEvent("error");
+    assert.equal(ev.id, undefined);
+    assert.equal(h.queries.length, 0);
+    assert.deepEqual(modelEntries([{ value: " " }, null, { value: "haiku", displayName: 7 }, "x"]), [{ value: "haiku" }]);
+    assert.deepEqual(modelEntries(undefined), []);
   });
 });

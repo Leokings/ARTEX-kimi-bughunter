@@ -2,7 +2,7 @@
 // stdin (commands) and stdout (events); stderr carries logs only. PROTOCOL.md
 // is the prose version of this file and must change with it.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** A host tool as norma describes it: the schema is served to the CLI byte-identical. */
 export interface HostTool {
@@ -42,6 +42,20 @@ export interface SessionOptions {
   max_output_tokens?: number;
   /** http(s) proxy for the CLI's API traffic. Empty = direct; inherited *_PROXY variables are never used. */
   proxy?: string;
+  /** `claude setup-token` token the CLI runs on (required). */
+  oauth_token?: string;
+}
+
+export interface ModelsOptions {
+  oauth_token?: string;
+  proxy?: string;
+}
+
+export interface ModelEntry {
+  value: string;
+  resolved_model?: string;
+  display_name?: string;
+  description?: string;
 }
 
 export type Command =
@@ -49,6 +63,7 @@ export type Command =
   | { type: "continue"; session: string; turn: string; tool_results?: ToolResult[]; prompt?: TextBlock[] }
   | { type: "interrupt"; session: string }
   | { type: "close"; session: string }
+  | { type: "models"; id: string; options?: ModelsOptions }
   | { type: "shutdown" };
 
 export type ErrorKind =
@@ -115,4 +130,5 @@ export type BridgeEvent =
   | { type: "session_closed"; session: string; reason: string }
   | { type: "rate_limit"; session: string; turn?: string; info: RateLimitInfo }
   | { type: "session_init"; session: string; tools: string[]; model?: string }
-  | { type: "error"; session?: string; message: string };
+  | { type: "models"; id: string; models: ModelEntry[] }
+  | { type: "error"; session?: string; id?: string; message: string; error?: BridgeError };

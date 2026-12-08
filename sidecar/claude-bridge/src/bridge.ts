@@ -2,7 +2,9 @@
 // Go provider only, so validation is about failing loudly on a version mismatch
 // rather than about untrusted input.
 
+import { oauthToken } from "./env.js";
 import { bridgeError, scrub } from "./errors.js";
+import { listModels } from "./models.js";
 import type { BridgeEvent, Command, SessionOptions, TextBlock, ToolResult } from "./protocol.js";
 import { Session, type QueryFn } from "./session.js";
 
@@ -12,12 +14,16 @@ export interface BridgeDeps {
   log: (msg: string, fields?: Record<string, unknown>) => void;
   baseEnv: Readonly<Record<string, string | undefined>>;
   tmpRoot: string;
+  configDir: string;
   correlateWaitMs?: number;
   interruptWaitMs?: number;
+  modelsTimeoutMs?: number;
 }
 
 export class Bridge {
   readonly sessions = new Map<string, Session>();
+  private readonly jobs = new Set<Promise<void>>();
+  private readonly stopping = new AbortController();
 
   constructor(private readonly deps: BridgeDeps) {}
 
@@ -35,6 +41,26 @@ export class Bridge {
           return;
         case "close":
           this.sessions.get(String(cmd.session))?.close("closed by the host");
+          return;
+        case "models":
+          if (typeof cmd.id !== "string" || !cmd.id) {
+            this.deps.emit({ type: "error", message: "models needs an id" });
+            return;
+          }
+          if (!oauthToken(cmd.options?.oauth_token)) {
+            const error = bridgeError("bad_request", "models needs options.oauth_token");
+            this.deps.emit({ type: "error", id: cmd.id, message: error.message, error });
+            return;
+          }
+          {
+            const job = listModels(cmd.id, cmd.options, { ...this.deps, timeoutMs: this.deps.modelsTimeoutMs, signal: this.stopping.signal });
+            this.jobs.add(job);
+            try {
+              await job;
+            } finally {
+              this.jobs.delete(job);
+            }
+          }
           return;
         case "shutdown":
           await this.shutdown();
@@ -58,6 +84,10 @@ export class Bridge {
       this.deps.emit({ type: "turn_error", session: id, turn, error: bridgeError("bad_request", "session already open") });
       return;
     }
+    if (!oauthToken(options?.oauth_token)) {
+      this.deps.emit({ type: "turn_error", session: id, turn, error: bridgeError("bad_request", "open needs options.oauth_token") });
+      return;
+    }
     const opts: SessionOptions = {
       ...options,
       system: String(options?.system ?? ""),
@@ -69,6 +99,7 @@ export class Bridge {
       log: this.deps.log,
       baseEnv: this.deps.baseEnv,
       tmpRoot: this.deps.tmpRoot,
+      configDir: this.deps.configDir,
       correlateWaitMs: this.deps.correlateWaitMs,
       interruptWaitMs: this.deps.interruptWaitMs,
       onClosed: (closed) => {
@@ -91,6 +122,8 @@ export class Bridge {
 
   /** Closes every session (their CLI processes exit with them). */
   async shutdown(): Promise<void> {
+    this.stopping.abort();
     for (const s of [...this.sessions.values()]) s.close("sidecar shutting down");
+    await Promise.allSettled([...this.jobs]);
   }
 }

@@ -554,6 +554,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent, Options: affinityOptions,
 		Retry: retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
+		ClearAPIKey: format == "claude-oauth" && cfg.APIKey == "",
 	}, nil
 }
 
@@ -1644,7 +1645,7 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 	// headers. Neither secret follows a changed endpoint or egress proxy.
 	s.cfgMu.Lock()
 	if sameLLMRoute(req.Provider, req.BaseURL, cfg.Proxy, s.llmCfg.Provider(), s.llmCfg.BaseURL, s.llmCfg.Proxy) {
-		if cfg.APIKey == "" && cfg.NeedsAPIKey() {
+		if cfg.APIKey == "" && (cfg.NeedsAPIKey() || cfg.Format == agent.FormatClaudeOAuth) {
 			cfg.APIKey = s.llmCfg.APIKey
 		}
 		if cfg.CustomHeaders == "" && cfg.Format == agent.FormatBedrockGateway {
@@ -1865,6 +1866,13 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
 			return
 		}
+	} else if cfg.Format == agent.FormatClaudeOAuth && cfg.APIKey == "" {
+		token, withheld := claudeOAuthStoredToken(stored, cfg.Proxy)
+		if withheld {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeTokenWithheld})
+			return
+		}
+		cfg.APIKey = token
 	}
 	// The test sends a real request to the base URL and proxy the form names and
 	// returns the reply or the error text. Same guard as POST /api/llm/models:

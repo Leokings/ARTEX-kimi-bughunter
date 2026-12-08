@@ -288,8 +288,9 @@ func seedNonce() string {
 
 // bridgeOptionsDigest identifies everything a session is opened with that the
 // host may change between calls: a different system prompt, tool set (e.g.
-// deferred tools unlocked), model or thinking mode needs a new session.
-func bridgeOptionsDigest(o bridgeSessionOptions) bridgeOptionsFP {
+// deferred tools unlocked), model, thinking mode or login (credential key, not
+// the token) needs a new session.
+func bridgeOptionsDigest(o bridgeSessionOptions, credential string) bridgeOptionsFP {
 	tools := make([]string, 0, len(o.Tools))
 	for _, t := range o.Tools {
 		schema, _ := json.Marshal(t.InputSchema) // map keys marshal sorted
@@ -297,9 +298,9 @@ func bridgeOptionsDigest(o bridgeSessionOptions) bridgeOptionsFP {
 	}
 	sort.Strings(tools)
 	rest, _ := json.Marshal(struct {
-		Model, Effort, Proxy string
-		Thinking             *bridgeThinking
-	}{o.Model, o.Effort, o.Proxy, o.Thinking})
+		Model, Effort, Proxy, Credential string
+		Thinking                         *bridgeThinking
+	}{o.Model, o.Effort, o.Proxy, credential, o.Thinking})
 	return bridgeOptionsFP{system: digestOf([]byte(o.System)), tools: digestOf([]byte(strings.Join(tools, "\x01"))), rest: digestOf(rest)}
 }
 
@@ -317,7 +318,7 @@ func (f bridgeOptionsFP) changed(to bridgeOptionsFP) string {
 		parts = append(parts, "tool set")
 	}
 	if f.rest != to.rest {
-		parts = append(parts, "model/thinking/effort/proxy")
+		parts = append(parts, "model/thinking/effort/proxy/login")
 	}
 	if len(parts) == 0 {
 		return ""

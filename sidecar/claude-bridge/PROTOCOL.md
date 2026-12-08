@@ -1,4 +1,4 @@
-# claude-bridge protocol (version 3)
+# claude-bridge protocol (version 4)
 
 The Go provider (`agent/claude_bridge*.go`) starts `node dist/main.js` and talks
 to it over stdio:
@@ -7,13 +7,27 @@ to it over stdio:
 - **stdout**: events, one JSON object per line.
 - **stderr**: human-readable logs only (credential-scrubbed). Never parsed.
 
-The sidecar writes `{"type":"ready","protocol":3,"sdk_version":"0.3.337"}` once
+The sidecar writes `{"type":"ready","protocol":4,"sdk_version":"0.3.337"}` once
 at startup; the host refuses any other protocol version. Version 2 added the
 `rate_limit` and `session_init` events and the foreign-tool desync rule.
 Version 3 added the `refusal` turn error (with `category`): a refused reply no
 longer ends in `turn_done`, so a version 2 sidecar would hand a newer host a
-refusal as an ordinary answer. When stdin closes it closes every session and exits, so a dead host
-never leaves Claude Code processes behind.
+refusal as an ordinary answer. Version 4 added the per-session `oauth_token`
+option, now required, and the `models` command: a version 3 sidecar would
+ignore the token and run the session on its own login. When stdin closes it
+closes every session and exits, so a dead host never leaves Claude Code
+processes behind.
+
+**Login.** The only credential a Claude Code CLI ever gets is the command's
+`oauth_token`, a `claude setup-token` token (scope `user:inference`). The
+sidecar never falls back to a login of its own: an `open` or `models` command
+without one is refused before any CLI starts, every credential variable the
+sidecar inherited (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, base URLs, ...) is removed from the CLI's environment,
+and every CLI runs with a private config directory
+(`CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`, created empty
+with mode 0700 at startup and removed on exit). Choosing the token (the profile's, else the server's
+`CLAUDE_CODE_OAUTH_TOKEN`) is the host's job.
 
 A **session** is one Agent SDK `query()` (one Claude Code CLI process). Its id
 is chosen by the host and is unique per sidecar process. A **turn** is one host
@@ -26,19 +40,23 @@ event of that turn with it, so stale events are recognisable.
 
 ```json
 {"type":"open","session":"s1","turn":"t1",
- "options":{"model":"claude-opus-5-5","system":"...","tools":[{"name":"...","description":"...","input_schema":{}}],
+ "options":{"model":"opus","system":"...","tools":[{"name":"...","description":"...","input_schema":{}}],
             "thinking":{"type":"adaptive","display":"summarized"},"effort":"high",
-            "max_output_tokens":32768,"proxy":"http://host:3128"},
+            "max_output_tokens":32768,"proxy":"http://host:3128","oauth_token":"sk-ant-oat01-..."},
  "prompt":[{"type":"text","text":"..."}]}
 ```
 
 Starts a session and its first turn with `prompt` as the opening user message.
-Only `system` and `tools` are required (the host always sends a model and an
-effort: its defaults are `claude-opus-5-5` and `high`). `thinking` is the SDK `ThinkingConfig`
+`system`, `tools` and `oauth_token` are required (the host always sends a model and an
+effort: its defaults are `opus` and `high`). `thinking` is the SDK `ThinkingConfig`
 (`budget_tokens` for `budgetTokens`), `effort` the SDK effort level,
 `max_output_tokens` becomes `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, `proxy` becomes
 `HTTPS_PROXY`/`HTTP_PROXY` (proxy variables inherited by the sidecar are never
-used). Tool names reach the model as `mcp__artex__<name>`; schemas are served
+used). `oauth_token` is the session's `claude setup-token` token: it becomes
+`CLAUDE_CODE_OAUTH_TOKEN` in this session's CLI environment only. An `open`
+without it (missing or blank) is answered with `turn_error` `bad_request` and
+starts no session. The token is never logged or echoed in an event.
+Tool names reach the model as `mcp__artex__<name>`; schemas are served
 byte-identical. The CLI's built-in tools are removed (`tools: []`) and also
 denied by name (`disallowedTools`, the SDK's `BUILTIN_TOOL_NAMES` and legacy
 aliases), so the model has no tool of its own. The CLI's own reactions to a
@@ -77,6 +95,27 @@ history again, so it is not reused.
 `{"type":"close","session":"s1"}`: closes the session; parked tool handlers
 return an error to the CLI, which is then stopped. Its temp working directory
 is removed.
+
+### `models`
+
+```json
+{"type":"models","id":"m1","options":{"oauth_token":"sk-ant-oat01-...","proxy":"http://host:3128"}}
+```
+
+Lists the models Claude Code's `/model` picker offers the token (`oauth_token`
+and `proxy` as for `open`; `oauth_token` is required, and a command without it
+gets an `error` event with its `id` and kind `bad_request`). The sidecar starts an SDK `query()`
+whose streaming prompt never yields a message (no tools, no setting sources,
+the same stripped environment as a session, an empty temp working directory),
+reads `supportedModels()` and `accountInfo()`, closes the query and removes the
+directory. No model request is made. Bounded at 30 seconds. Answered by a
+`models` event, or by an `error` event carrying the same `id` and an `error`
+object (`auth` when the CLI reports no login at all). The CLI does not check a
+token to answer: with an invalid token it lists its standard defaults, so only
+a model call (the host's connection test) proves a token works. A
+`claude setup-token` token has only the `user:inference` scope, so the CLI
+cannot fetch the account's additional model options and lists its standard
+set.
 
 ### `shutdown`
 
@@ -151,7 +190,7 @@ status the host should report:
 
 | kind | status | meaning |
 |---|---|---|
-| `quota_exhausted` | 402 | subscription window or extra-usage budget used up (rate-limit event `rejected`, the CLI's usage-limit wording, or `billing_error`); the host holds the whole subscription until `resets_at` |
+| `quota_exhausted` | 402 | subscription window or extra-usage budget used up (rate-limit event `rejected`, the CLI's usage-limit wording, or `billing_error`); the host holds that login (every session on the same token) until `resets_at` |
 | `rate_limited` | 429 | ordinary rate limiting the CLI could not retry away |
 | `overloaded` | 529 | service overloaded |
 | `server` | 500 | API server error |
@@ -175,10 +214,27 @@ status the host should report:
 is gone (closed by the host, failed turn, desync, CLI exit). Later commands for
 it get `turn_error` `session_ended`.
 
+### `models`
+
+```json
+{"type":"models","id":"m1","models":[{"value":"default","resolved_model":"claude-opus-5-5","display_name":"Default (recommended)","description":"Opus 5.5 · Most capable"},
+                                     {"value":"sonnet","resolved_model":"claude-sonnet-5","display_name":"Sonnet","description":"..."}]}
+```
+
+The answer to a `models` command: the SDK's `ModelInfo` entries in order, as
+`value` (what a session's `model` takes: an alias or a full model id),
+`resolved_model` (the model an alias stands for, when known), `display_name`
+and `description`. The list depends on the account.
+
 ### `error`
 
 `{"type":"error","session":"s1","message":"..."}`: a command could not be
-parsed or dispatched.
+parsed or dispatched. With `id` it answers a failed `models` command and
+carries `error` (`kind`, `message`, `status`, as in `turn_error`):
+
+```json
+{"type":"error","id":"m1","message":"not logged in: ...","error":{"kind":"auth","message":"not logged in: ...","status":401}}
+```
 
 ## Desync
 

@@ -66,7 +66,7 @@ services:
       ARTEX_PG_SSLMODE: disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      # claude-oauth profiles: long-lived subscription token from `claude setup-token`.
+      # claude-oauth profiles without their own token: long-lived token from `claude setup-token`.
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       # Dashboard usage panel: where the volume below puts the host's Claude CLI login.
       ARTEX_CLAUDE_LOGIN_FILE: /run/artex/claude-login.json

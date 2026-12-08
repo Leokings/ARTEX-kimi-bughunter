@@ -2143,6 +2143,7 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		SessionRecoveryMode *string `json:"session_recovery_mode"`
 		PromptCacheKeyMode  *string `json:"prompt_cache_key_mode"`
 		APIKey              string  `json:"api_key"`
+		ClearAPIKey         bool    `json:"clear_api_key"`
 		CustomHeaders       string  `json:"custom_headers"`
 		ClearCustomHeaders  bool    `json:"clear_custom_headers"`
 		Streaming           *bool   `json:"streaming"`
@@ -2159,6 +2160,7 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	p := body.LLMProfile
 	p.APIKey = body.APIKey
+	p.ClearAPIKey = body.ClearAPIKey && p.Format == "claude-oauth" && strings.TrimSpace(p.APIKey) == ""
 	var stored *db.LLMProfile
 	if p.ID != 0 {
 		var err error
@@ -2214,7 +2216,12 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 					writeErr(w, 400, "enter the bearer token when changing the Bedrock gateway endpoint or proxy")
 					return
 				}
-				if stored.APIKey != "" && p.Format != "claude-oauth" {
+				switch {
+				case p.Format == "claude-oauth" && stored.Format != "claude-oauth":
+				case p.Format == "claude-oauth" && stored.APIKey != "" && !p.ClearAPIKey:
+					writeErr(w, 400, "enter the CLAUDE_CODE_OAUTH_TOKEN again when changing the proxy, or remove the saved token; the saved token is only sent over the route it was saved for")
+					return
+				case p.Format != "claude-oauth" && stored.APIKey != "":
 					writeErr(w, 400, "enter the API key when changing the provider, base URL or proxy; the saved key is only sent over the route it was saved for")
 					return
 				}
@@ -2298,9 +2305,8 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if p.Format == "claude-oauth" {
-		// Runs on the subscription login: there is no key or endpoint to keep.
-		p.APIKey, p.BaseURL = "", ""
-		if _, err := agent.ConfigFrom(p.Format, p.Model, "", "", p.Proxy).NewProvider(); err != nil {
+		p.BaseURL = ""
+		if _, err := agent.ConfigFrom(p.Format, p.Model, "", p.APIKey, p.Proxy).NewProvider(); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
@@ -2899,13 +2905,6 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "enter the Bedrock model ID manually; this gateway has no model-list endpoint"})
 		return
 	}
-	if strings.TrimSpace(req.Provider) == "claude-oauth" {
-		// The subscription has no model-list endpoint: the default model (Opus
-		// 5.5, also used when the field is empty), then the Claude CLI's aliases
-		// for the current models of each tier. Any full model ID works too.
-		writeJSON(w, 200, map[string]any{"ok": true, "models": []string{"claude-opus-5-5", "claude-mythos-5-2", "claude-opus-5", "opus", "sonnet", "haiku"}})
-		return
-	}
 	var storedProfile *db.LLMProfile
 	if req.ProfileID != nil {
 		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
@@ -2917,6 +2916,10 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		if storedProfile != nil {
 			req.Proxy = storedProfile.Proxy
 		}
+	}
+	if strings.TrimSpace(req.Provider) == "claude-oauth" {
+		s.listClaudeModels(w, r, strings.TrimSpace(req.APIKey), strings.TrimSpace(req.Proxy), storedProfile)
+		return
 	}
 	// Resolve API key: form input > profile stored key. The stored key is only
 	// sent over the exact endpoint and proxy route it was saved for.

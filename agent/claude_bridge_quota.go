@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,8 +25,8 @@ import (
 // router turns that error into a checkpoint (the task waits and resumes on its
 // own after the reset); see server/task_llm_wait.go.
 //
-// The hold belongs to the sidecar host, i.e. to the one login every
-// claude-oauth profile of this process runs on.
+// The hold belongs to one login: every claude-oauth session on the same token
+// (ClaudeCredentialKey) shares it, profiles on other tokens do not.
 
 const (
 	// defaultClaudeQuotaStop is the share of a usage window at which new work
@@ -60,6 +62,8 @@ type ClaudeQuotaError struct {
 	Stop      float64   // the configured stop threshold (near_limit only)
 	ResetsAt  time.Time // when the window resets; zero when unknown
 	Until     time.Time // when calls are accepted again
+	// Credential is the held login's ClaudeCredentialKey (never the token).
+	Credential string
 }
 
 func (e *ClaudeQuotaError) Error() string {
@@ -117,9 +121,24 @@ type bridgeRateLimit struct {
 	OverageStatus      string   `json:"overage_status,omitempty"`
 }
 
-// bridgeQuota is the subscription hold of one sidecar host.
+// claudeLoginCredential is the credential key of the server's own token.
+const claudeLoginCredential = "login"
+
+// ClaudeCredentialKey names the login a token belongs to without carrying it:
+// a SHA-256 prefix of the token, or "login" for an empty one (the server's).
+func ClaudeCredentialKey(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return claudeLoginCredential
+	}
+	sum := sha256.Sum256([]byte(token))
+	return "token:" + hex.EncodeToString(sum[:8])
+}
+
+// bridgeQuota is the subscription hold of one login.
 type bridgeQuota struct {
-	stop float64 // fraction of a window at which new work stops; 1 = only at the hard limit
+	credential string
+	stop       float64 // fraction of a window at which new work stops; 1 = only at the hard limit
 
 	mu   sync.Mutex
 	hold *ClaudeQuotaError
@@ -129,7 +148,34 @@ func newBridgeQuota(stop float64) *bridgeQuota {
 	if !(stop > 0 && stop <= 1) {
 		stop = defaultClaudeQuotaStop
 	}
-	return &bridgeQuota{stop: stop}
+	return &bridgeQuota{credential: claudeLoginCredential, stop: stop}
+}
+
+// bridgeQuotas holds one bridgeQuota per login (credential key).
+type bridgeQuotas struct {
+	stop float64
+
+	mu sync.Mutex
+	by map[string]*bridgeQuota
+}
+
+func newBridgeQuotas(stop float64) *bridgeQuotas {
+	return &bridgeQuotas{stop: stop, by: map[string]*bridgeQuota{}}
+}
+
+func (qs *bridgeQuotas) of(credential string) *bridgeQuota {
+	if credential == "" {
+		credential = claudeLoginCredential
+	}
+	qs.mu.Lock()
+	defer qs.mu.Unlock()
+	q := qs.by[credential]
+	if q == nil {
+		q = newBridgeQuota(qs.stop)
+		q.credential = credential
+		qs.by[credential] = q
+	}
+	return q
 }
 
 // claudeQuotaStopFromEnv reads ARTEX_CLAUDE_BRIDGE_QUOTA_STOP: a fraction
@@ -157,7 +203,7 @@ func (q *bridgeQuota) check(now time.Time) *ClaudeQuotaError {
 		return nil
 	}
 	if !now.Before(q.hold.Until) {
-		slog.Info("[claude-bridge] subscription hold expired, accepting calls again", "reason", q.hold.Reason, "window", q.hold.LimitType)
+		slog.Info("[claude-bridge] subscription hold expired, accepting calls again", "credential", q.credential, "reason", q.hold.Reason, "window", q.hold.LimitType)
 		q.hold = nil
 		return nil
 	}
@@ -174,9 +220,10 @@ func (q *bridgeQuota) set(h *ClaudeQuotaError) *ClaudeQuotaError {
 		cp := *q.hold
 		return &cp
 	}
+	h.Credential = q.credential
 	q.hold = h
 	slog.Warn("[claude-bridge] subscription held: no new turns until the window resets",
-		"reason", h.Reason, "window", h.LimitType, "resets_at", timeOrEmpty(h.ResetsAt), "until", h.Until.UTC().Format(time.RFC3339))
+		"credential", q.credential, "reason", h.Reason, "window", h.LimitType, "resets_at", timeOrEmpty(h.ResetsAt), "until", h.Until.UTC().Format(time.RFC3339))
 	cp := *h
 	return &cp
 }
@@ -187,7 +234,7 @@ func (q *bridgeQuota) release() {
 	q.hold = nil
 	q.mu.Unlock()
 	if had {
-		slog.Info("[claude-bridge] subscription hold released by the operator")
+		slog.Info("[claude-bridge] subscription hold released by the operator", "credential", q.credential)
 	}
 }
 
@@ -267,25 +314,25 @@ func timeOrEmpty(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// HoldClaudeSubscription arms the subscription hold of this process until the
+// HoldClaudeSubscription arms the hold of one login (credential key) until the
 // given time, e.g. from a task wait persisted before a restart, so the first
 // call after startup does not probe a window that is known to be used up.
-func HoldClaudeSubscription(until time.Time, limitType string) {
+func HoldClaudeSubscription(credential string, until time.Time, limitType string) {
 	if !until.After(time.Now()) {
 		return
 	}
-	sharedBridgeHost().quota.set(&ClaudeQuotaError{Reason: ClaudeQuotaManual, LimitType: limitType, ResetsAt: until, Until: until})
+	sharedBridgeHost().quotas.of(credential).set(&ClaudeQuotaError{Reason: ClaudeQuotaManual, LimitType: limitType, ResetsAt: until, Until: until})
 }
 
-// ClaudeSubscriptionHold returns the active hold of this process, or nil.
-func ClaudeSubscriptionHold() *ClaudeQuotaError {
-	return sharedBridgeHost().quota.check(time.Now())
+// ClaudeSubscriptionHold returns the active hold of one login, or nil.
+func ClaudeSubscriptionHold(credential string) *ClaudeQuotaError {
+	return sharedBridgeHost().quotas.of(credential).check(time.Now())
 }
 
 // ReleaseClaudeSubscription lifts the hold: the operator resumed by hand. If
 // the window is still used up, the next call is refused and the hold re-arms.
-func ReleaseClaudeSubscription() {
-	sharedBridgeHost().quota.release()
+func ReleaseClaudeSubscription(credential string) {
+	sharedBridgeHost().quotas.of(credential).release()
 }
 
 // bridgeCallError marks every other failure of a claude-oauth call as pinned

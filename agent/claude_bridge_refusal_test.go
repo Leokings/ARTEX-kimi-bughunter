@@ -92,12 +92,12 @@ func TestClaudeRefusalFallbackConfig(t *testing.T) {
 // refusal. Only the model changes, the history is replayed, the switch is
 // logged, and the key stays on the fallback model for its later calls.
 func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
-	for _, directive := range []string{"refuse:claude-opus-5-5", "refusestart:claude-opus-5-5"} {
+	for _, directive := range []string{"refuse:opus", "refusestart:opus"} {
 		t.Run(directiveName(directive), func(t *testing.T) {
 			t.Setenv(claudeRefusalFallbackEnv, "")
 			logs := captureBridgeLogs(t)
 			h, logPath := newFakeBridgeHost(t, time.Hour)
-			p := newRefusalProvider(t, h, "") // the profile default, claude-opus-5-5
+			p := newRefusalProvider(t, h, "") // the profile default, opus
 			key := "exp1-worker-" + directiveName(directive)
 			ctx := transcript.WithSessionID(context.Background(), key)
 			tools := []llm.ToolSchema{bridgeLookupTool}
@@ -111,7 +111,7 @@ func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
 				t.Fatalf("commands %s", commandTypes(cmds))
 			}
 			first, second := cmds[0].Options, cmds[1].Options
-			if first.Model != "claude-opus-5-5" || second.Model != "claude-opus-5" {
+			if first.Model != "opus" || second.Model != "claude-opus-5" {
 				t.Fatalf("models %q then %q", first.Model, second.Model)
 			}
 			first.Model, second.Model = "", ""
@@ -122,7 +122,7 @@ func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
 				t.Fatalf("the history must be replayed as it was: %+v / %+v", cmds[0].Prompt, cmds[1].Prompt)
 			}
 			fb := bridgeLogs(logs, "[claude-bridge] refusal fallback")
-			if len(fb) != 1 || fb[0].Level != slog.LevelInfo || attrOf(fb[0], "key") != key || attrOf(fb[0], "from") != "claude-opus-5-5" ||
+			if len(fb) != 1 || fb[0].Level != slog.LevelInfo || attrOf(fb[0], "key") != key || attrOf(fb[0], "from") != "opus" ||
 				attrOf(fb[0], "to") != "claude-opus-5" || attrOf(fb[0], "category") != "cyber" {
 				t.Fatalf("refusal fallback log %+v", fb)
 			}
@@ -131,7 +131,7 @@ func TestClaudeBridgeRefusalSwitchesInPlace(t *testing.T) {
 				t.Fatalf("rebuild log %+v", rb)
 			}
 			closed := bridgeLogs(logs, "[claude-bridge] session closed")
-			if len(closed) != 1 || attrOf(closed[0], "reason") != "turn failed: refusal" || attrOf(closed[0], "demoted") != "false" || attrOf(closed[0], "model") != "claude-opus-5-5" {
+			if len(closed) != 1 || attrOf(closed[0], "reason") != "turn failed: refusal" || attrOf(closed[0], "demoted") != "false" || attrOf(closed[0], "model") != "opus" {
 				t.Fatalf("close log of the refused session %+v", closed)
 			}
 			// Sticky: the next message continues the fallback session instead of

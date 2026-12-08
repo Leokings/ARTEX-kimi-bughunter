@@ -46,8 +46,9 @@ const (
 //	                          sidecar/claude-bridge under the working directory
 //	                          or its parent, i.e. a source checkout)
 //
-// The package must have been built: dist/main.js is what runs. It is called on
-// every start, restarts included, so each one gets the captured token.
+// The package must have been built: dist/main.js is what runs. The sidecar gets
+// no Claude credential from its environment: every open and models command
+// carries the token (resolveClaudeToken).
 func defaultBridgeLaunch() (bridgeLaunch, error) {
 	node := strings.TrimSpace(os.Getenv("ARTEX_CLAUDE_BRIDGE_NODE"))
 	if node == "" {
@@ -61,46 +62,50 @@ func defaultBridgeLaunch() (bridgeLaunch, error) {
 	if err != nil {
 		return bridgeLaunch{}, err
 	}
-	return bridgeLaunch{Command: nodePath, Args: []string{filepath.Join(dir, "dist", "main.js")}, Env: bridgeChildEnv(withClaudeOAuthToken(os.Environ()))}, nil
+	return bridgeLaunch{Command: nodePath, Args: []string{filepath.Join(dir, "dist", "main.js")}, Env: bridgeChildEnv(os.Environ())}, nil
 }
 
-// claudeOAuthTokenEnv is the subscription login of a container or headless host
-// (`claude setup-token`). The CLI reads it from its environment.
+// claudeOAuthTokenEnv is the server's `claude setup-token` token, used by
+// claude-oauth profiles that have none of their own.
 const claudeOAuthTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
 
 // capturedClaudeToken is CLAUDE_CODE_OAUTH_TOKEN as the server found it at
 // startup, before it scrubbed its environment; nil when nothing was captured.
 var capturedClaudeToken atomic.Pointer[string]
 
-// CaptureClaudeOAuthToken keeps CLAUDE_CODE_OAUTH_TOKEN in memory for the
-// sidecar. The server calls it right before it removes its startup secrets from
-// the process environment: the sidecar starts on the first claude-oauth call,
-// is started again after a crash or an idle stop, and a profile can be created
-// in the UI at any time, all long after the scrub. A variable that is not set is
-// not captured, and the launch then uses the environment as it is: a machine
-// login works as before, and so do tests that never call this.
+// CaptureClaudeOAuthToken keeps CLAUDE_CODE_OAUTH_TOKEN in memory for
+// claude-oauth calls. The server calls it right before it removes its startup
+// secrets from the process environment: calls (and profiles created in the UI)
+// come long after the scrub. A variable that is not set is not captured, and
+// claudeServerToken then reads the environment as it is.
 func CaptureClaudeOAuthToken() {
 	if v, ok := os.LookupEnv(claudeOAuthTokenEnv); ok {
 		capturedClaudeToken.Store(&v)
 	}
 }
 
-// withClaudeOAuthToken returns environ with the captured token as its only
-// CLAUDE_CODE_OAUTH_TOKEN entry, or environ unchanged when none was captured.
-// An empty value is passed on as captured: before the scrub the sidecar
-// inherited it the same way.
-func withClaudeOAuthToken(environ []string) []string {
-	tok := capturedClaudeToken.Load()
-	if tok == nil {
-		return environ
+// claudeServerToken is the server's CLAUDE_CODE_OAUTH_TOKEN: the captured
+// value, else the environment's; "" when there is none.
+func claudeServerToken() string {
+	if tok := capturedClaudeToken.Load(); tok != nil {
+		return strings.TrimSpace(*tok)
 	}
-	out := make([]string, 0, len(environ)+1)
-	for _, kv := range environ {
-		if name, _, _ := strings.Cut(kv, "="); name != claudeOAuthTokenEnv {
-			out = append(out, kv)
-		}
+	return strings.TrimSpace(os.Getenv(claudeOAuthTokenEnv))
+}
+
+const errNoClaudeToken = "claude-oauth: status 401: no Claude token: paste a token from `claude setup-token` into the profile's CLAUDE_CODE_OAUTH_TOKEN field, or set CLAUDE_CODE_OAUTH_TOKEN for the server"
+
+// resolveClaudeToken picks the token a call runs on: the profile's, else the
+// server's. Without either the call fails with a 401 before the sidecar starts;
+// there is no fallback to a login of the machine.
+func resolveClaudeToken(profileToken string) (string, error) {
+	if tok := strings.TrimSpace(profileToken); tok != "" {
+		return tok, nil
 	}
-	return append(out, claudeOAuthTokenEnv+"="+*tok)
+	if tok := claudeServerToken(); tok != "" {
+		return tok, nil
+	}
+	return "", &ClaudeAuthError{msg: errNoClaudeToken}
 }
 
 func findBridgeDir() (string, error) {
@@ -132,15 +137,15 @@ func isFile(p string) bool {
 }
 
 // bridgeSecretEnv matches environment variables the sidecar has no business
-// seeing: ARTEX's database, signing, runner and provider secrets.
-// CLAUDE_CODE_OAUTH_TOKEN is the one credential it needs and is kept.
+// seeing: ARTEX's database, signing, runner and provider secrets, and any
+// Claude token (the commands carry the one a session runs on).
 var bridgeSecretEnv = regexp.MustCompile(`(?i)(API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|_DSN$|DATABASE_URL)`)
 
 func bridgeChildEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if name != claudeOAuthTokenEnv && bridgeSecretEnv.MatchString(name) {
+		if bridgeSecretEnv.MatchString(name) {
 			continue
 		}
 		out = append(out, kv)
@@ -162,6 +167,7 @@ type bridgeError struct {
 type bridgeEvent struct {
 	Type       string           `json:"type"`
 	Session    string           `json:"session,omitempty"`
+	ID         string           `json:"id,omitempty"` // models / error: the models command id
 	Turn       string           `json:"turn,omitempty"`
 	Event      json.RawMessage  `json:"event,omitempty"`
 	StopReason *string          `json:"stop_reason,omitempty"`
@@ -171,9 +177,10 @@ type bridgeEvent struct {
 	Message    string           `json:"message,omitempty"`
 	Protocol   int              `json:"protocol,omitempty"`
 	SDKVersion string           `json:"sdk_version,omitempty"`
-	Info       *bridgeRateLimit `json:"info,omitempty"`  // rate_limit
-	Tools      []string         `json:"tools,omitempty"` // session_init
-	Model      string           `json:"model,omitempty"` // session_init
+	Info       *bridgeRateLimit `json:"info,omitempty"`   // rate_limit
+	Tools      []string         `json:"tools,omitempty"`  // session_init
+	Model      string           `json:"model,omitempty"`  // session_init
+	Models     []ClaudeModel    `json:"models,omitempty"` // models
 
 	raw []byte // the line as received, for the raw-response capture
 }
@@ -281,19 +288,27 @@ type bridgeHost struct {
 	launch      func() (bridgeLaunch, error)
 	idle        time.Duration
 	maxSessions int
-	quota       *bridgeQuota // the subscription hold, shared by every session of this login
+	quotas      *bridgeQuotas // the subscription holds, one per login (credential key)
 
 	mu        sync.Mutex
 	proc      *bridgeProc
 	gen       uint64
 	subs      map[string]*bridgeSub
 	sessions  map[string]*bridgeSession // tracked persistent sessions, by sidecar id
+	creds     map[string]bridgeCred     // credential key of each open sidecar session
 	inflight  int
 	lastUsed  time.Time
 	startErr  error
 	startedAt time.Time
 	seq       uint64
 	reaper    chan struct{} // closed by close(); nil until the reaper runs
+}
+
+// bridgeCred binds a sidecar session (of process generation gen) to its login,
+// so a rate_limit event arms the hold of that login only.
+type bridgeCred struct {
+	gen uint64
+	key string
 }
 
 var (
@@ -305,7 +320,7 @@ var (
 func sharedBridgeHost() *bridgeHost {
 	sharedBridgeOnce.Do(func() {
 		sharedBridge = newBridgeHost(defaultBridgeLaunch, envDuration("ARTEX_CLAUDE_BRIDGE_IDLE", defaultBridgeIdle), envInt("ARTEX_CLAUDE_BRIDGE_MAX_SESSIONS", defaultBridgeMaxSessions))
-		sharedBridge.quota = newBridgeQuota(claudeQuotaStopFromEnv())
+		sharedBridge.quotas = newBridgeQuotas(claudeQuotaStopFromEnv())
 	})
 	return sharedBridge
 }
@@ -317,7 +332,8 @@ func newBridgeHost(launch func() (bridgeLaunch, error), idle time.Duration, maxS
 	if maxSessions <= 0 {
 		maxSessions = defaultBridgeMaxSessions
 	}
-	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quota: newBridgeQuota(defaultClaudeQuotaStop), subs: map[string]*bridgeSub{}, sessions: map[string]*bridgeSession{}}
+	return &bridgeHost{launch: launch, idle: idle, maxSessions: maxSessions, quotas: newBridgeQuotas(defaultClaudeQuotaStop),
+		subs: map[string]*bridgeSub{}, sessions: map[string]*bridgeSession{}, creds: map[string]bridgeCred{}}
 }
 
 func envDuration(name string, def time.Duration) time.Duration {
@@ -463,6 +479,11 @@ func (h *bridgeHost) read(p *bridgeProc, stdout io.Reader, ready chan<- bridgeEv
 			delete(h.sessions, id)
 		}
 	}
+	for id, c := range h.creds {
+		if c.gen == p.gen {
+			delete(h.creds, id)
+		}
+	}
 	if h.proc == p {
 		h.proc = nil
 	}
@@ -489,23 +510,47 @@ func (h *bridgeHost) dispatch(ev bridgeEvent, ready chan<- bridgeEvent) {
 		}
 		return
 	case "error":
-		slog.Warn("[claude-bridge] protocol error", "session", ev.Session, "message", scrubBridgeText(ev.Message))
+		if ev.ID == "" { // a failed models command is its caller's to report
+			slog.Warn("[claude-bridge] protocol error", "session", ev.Session, "message", scrubBridgeText(ev.Message))
+		}
 	case "rate_limit":
-		// Subscription-wide, whichever session reported it. The event still
-		// reaches the session's queue for the raw capture; turns ignore it.
+		// Login-wide: it arms the hold of the reporting session's token. The
+		// event still reaches the session's queue for the raw capture; turns
+		// ignore it.
 		if ev.Info != nil {
-			h.quota.observe(*ev.Info, time.Now())
+			h.mu.Lock()
+			c, ok := h.creds[ev.Session]
+			h.mu.Unlock()
+			if ok {
+				h.quotas.of(c.key).observe(*ev.Info, time.Now())
+			} else {
+				slog.Debug("[claude-bridge] rate-limit report of an unknown session ignored", "session", ev.Session)
+			}
 		}
 	}
-	if ev.Session == "" {
+	key := ev.Session
+	if key == "" {
+		key = ev.ID
+	}
+	if key == "" {
 		return
 	}
 	h.mu.Lock()
-	sub := h.subs[ev.Session]
+	sub := h.subs[key]
+	if ev.Type == "session_closed" {
+		delete(h.creds, ev.Session)
+	}
 	h.mu.Unlock()
 	if sub != nil {
 		sub.push(ev)
 	}
+}
+
+// bindCredential records the login of a session opened on process gen.
+func (h *bridgeHost) bindCredential(gen uint64, id, credential string) {
+	h.mu.Lock()
+	h.creds[id] = bridgeCred{gen: gen, key: credential}
+	h.mu.Unlock()
 }
 
 func logBridgeStderr(r io.Reader) {

@@ -764,13 +764,17 @@ CREATE TRIGGER trg_task_llm_profiles_upd BEFORE UPDATE ON task_llm_profiles
 -- planner and workers idle, intents stopped by the limit are blocked with
 -- blocked_reason 'llm_quota_exhausted', and the server resumes the task once
 -- wait_until has passed (or when the operator resumes it). Survives restarts.
+-- credential: the held login, 'login' for the server's token, else 'token:'
+-- plus a SHA-256 prefix of the profile's token; never the token.
 CREATE TABLE IF NOT EXISTS task_llm_waits (
     task_id     BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     wait_until  TIMESTAMPTZ NOT NULL,
     reason      TEXT NOT NULL DEFAULT '',
+    credential  TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE task_llm_waits ADD COLUMN IF NOT EXISTS credential TEXT NOT NULL DEFAULT '';
 
 -- One-time-compatible backfill: old pinned tasks become one-entry chains. A user
 -- can still clear the chain later because the update path also clears the legacy

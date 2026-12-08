@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { Bridge } from "./bridge.js";
+import { createConfigDir, removeConfigDir } from "./env.js";
 import { scrub } from "./errors.js";
 import { PROTOCOL_VERSION, type BridgeEvent } from "./protocol.js";
 import type { QueryFn } from "./session.js";
@@ -39,12 +40,17 @@ function sdkVersion(): string {
   }
 }
 
+const tmpRoot = process.env.ARTEX_CLAUDE_BRIDGE_TMPDIR || tmpdir();
+const configDir = createConfigDir(tmpRoot);
+process.on("exit", () => removeConfigDir(configDir));
+
 const bridge = new Bridge({
   queryFn: query as unknown as QueryFn,
   emit,
   log,
   baseEnv: process.env,
-  tmpRoot: process.env.ARTEX_CLAUDE_BRIDGE_TMPDIR || tmpdir(),
+  tmpRoot,
+  configDir,
 });
 
 let stopping = false;

@@ -46,8 +46,10 @@ func (p *heldProvider) Complete(context.Context, llm.CompletionRequest) (llm.Mes
 	return llm.Message{}, "", llm.Usage{}, claudeHold(p.until)
 }
 
+var waitLogin = agent.ClaudeCredentialKey("sk-ant-oat01-WAIT-TESTONLY")
+
 func claudeHold(until time.Time) *agent.ClaudeQuotaError {
-	return &agent.ClaudeQuotaError{Reason: agent.ClaudeQuotaExhausted, LimitType: "five_hour", ResetsAt: until.Add(-time.Minute), Until: until}
+	return &agent.ClaudeQuotaError{Reason: agent.ClaudeQuotaExhausted, LimitType: "five_hour", ResetsAt: until.Add(-time.Minute), Until: until, Credential: waitLogin}
 }
 
 // A held Claude subscription parks the task through hooks.wait and comes back
@@ -208,7 +210,7 @@ func TestResolvedTaskStatusKeepsWaitingStartedTaskRunning(t *testing.T) {
 	engine := NewEngine(nil)
 	engine.started.Store("8", true)
 	task := &Task{ID: "8", Status: "running"}
-	task.setLLMWait(time.Now().Add(time.Hour), "held")
+	task.setLLMWait(time.Now().Add(time.Hour), "held", waitLogin)
 	s := &Server{engine: engine}
 	if got := s.resolvedTaskStatus(task); got != "running" {
 		t.Fatalf("waiting started status=%q, want running", got)
@@ -230,7 +232,7 @@ func TestClaudeSubscriptionWaitParksAndResumesTask(t *testing.T) {
 		db.SkipNoPG(t)
 	}
 	s := New(t.Context(), m, t.TempDir(), t.TempDir(), t.TempDir())
-	t.Cleanup(agent.ReleaseClaudeSubscription) // restoreTaskLLMWaits holds the process-wide bridge
+	t.Cleanup(func() { agent.ReleaseClaudeSubscription(waitLogin); agent.ReleaseClaudeSubscription("") }) // restoreTaskLLMWaits holds the process-wide bridge
 	s.cfgMu.Lock()
 	s.llmOn, s.llmProv = true, &scriptedLLMProvider{}
 	s.cfgMu.Unlock()
@@ -277,10 +279,14 @@ func TestClaudeSubscriptionWaitParksAndResumesTask(t *testing.T) {
 	}
 
 	// Restart: the wait comes back from the database.
-	task.setLLMWait(time.Time{}, "")
+	task.setLLMWait(time.Time{}, "", "")
+	agent.ReleaseClaudeSubscription(waitLogin)
 	s.restoreTaskLLMWaits()
-	if got, _ := task.llmWait(); !got.Equal(until) {
-		t.Fatalf("restored wait %v, want %v", got, until)
+	if got, _ := task.llmWait(); !got.Equal(until) || task.llmWaitCredential() != waitLogin {
+		t.Fatalf("restored wait %v on %q, want %v on %q", got, task.llmWaitCredential(), until, waitLogin)
+	}
+	if h := agent.ClaudeSubscriptionHold(waitLogin); h == nil || !h.Until.Equal(until) || agent.ClaudeSubscriptionHold("") != nil {
+		t.Fatalf("restore must hold the waited-on login only: %v / %v", h, agent.ClaudeSubscriptionHold(""))
 	}
 
 	// The reset passes: give the task a deadline and an older wait start so the
@@ -333,18 +339,22 @@ func TestClaudeSubscriptionWaitParksAndResumesTask(t *testing.T) {
 	if err := task.Store.SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
 		t.Fatal(err)
 	}
-	agent.HoldClaudeSubscription(time.Now().Add(5*time.Hour), "five_hour")
-	// Saving another task that is not waiting leaves the subscription held.
+	agent.HoldClaudeSubscription(waitLogin, time.Now().Add(5*time.Hour), "five_hour")
+	agent.HoldClaudeSubscription("", time.Now().Add(5*time.Hour), "five_hour")
+	// Saving another task that is not waiting leaves the login held.
 	other, err := m.CreateTaskWithOptions("not waiting", "unrelated", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = m.DeleteTask(other.ID, DeleteTaskOptions{}) })
-	if rec := saveLLM(other.ID); rec.Code != http.StatusOK || agent.ClaudeSubscriptionHold() == nil {
+	if rec := saveLLM(other.ID); rec.Code != http.StatusOK || agent.ClaudeSubscriptionHold(waitLogin) == nil {
 		t.Fatalf("saving a task that is not waiting lifted the hold: %d", rec.Code)
 	}
-	if rec := saveLLM(task.ID); rec.Code != http.StatusOK || task.llmWaiting() || agent.ClaudeSubscriptionHold() != nil {
-		t.Fatalf("manual resume: %d %s waiting=%v hold=%v", rec.Code, rec.Body.String(), task.llmWaiting(), agent.ClaudeSubscriptionHold())
+	if rec := saveLLM(task.ID); rec.Code != http.StatusOK || task.llmWaiting() || agent.ClaudeSubscriptionHold(waitLogin) != nil {
+		t.Fatalf("manual resume: %d %s waiting=%v hold=%v", rec.Code, rec.Body.String(), task.llmWaiting(), agent.ClaudeSubscriptionHold(waitLogin))
+	}
+	if agent.ClaudeSubscriptionHold("") == nil {
+		t.Fatal("resuming a task released a login it was not waiting on")
 	}
 	if node, _ := task.Store.GetNode(intentID); node == nil || node.State != "open" {
 		t.Fatalf("manual resume did not reopen the intent: %+v", node)

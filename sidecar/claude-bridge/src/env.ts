@@ -4,8 +4,12 @@
 // an API key or auth token present here would win over the subscription, and a
 // base URL would send the subscription token to another host. Variables that a
 // parent Claude Code session exports would make the child think it is nested
-// inside that session. All of them are removed; what remains is the machine
-// login or CLAUDE_CODE_OAUTH_TOKEN.
+// inside that session. All of them are removed, inherited Claude credentials
+// and config directories included: the CLI runs only on the setup-token the
+// host passes, with a private config directory.
+
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 const STRIP_EXACT = new Set([
   // credentials and endpoints that override the subscription login
@@ -13,6 +17,7 @@ const STRIP_EXACT = new Set([
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_UNIX_SOCKET",
   "ANTHROPIC_BEDROCK_BASE_URL",
   "ANTHROPIC_VERTEX_BASE_URL",
   "ANTHROPIC_FOUNDRY_BASE_URL",
@@ -21,6 +26,10 @@ const STRIP_EXACT = new Set([
   "CLAUDE_CODE_USE_BEDROCK",
   "CLAUDE_CODE_USE_VERTEX",
   "CLAUDE_CODE_USE_FOUNDRY",
+  // the host passes the token; a login or config directory of the machine is never used
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR",
   // behaviour switches the bridge owns
   "CLAUDE_AUTO_BACKGROUND_TASKS",
   "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
@@ -39,7 +48,7 @@ const STRIP_EXACT = new Set([
 
 /** Variables a parent Claude Code session exports to its children (see spike/src/common.ts). */
 const PARENT_SESSION_MARKERS =
-  /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SESSION_ATTENDED|CHILD_[A-Z_]+|MESSAGING_[A-Z_]+|EXECPATH|STARTER_[A-Z_]+))$/;
+  /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|REMOTE_SESSION_ID|SESSION_ATTENDED|CHILD_[A-Z_]+|MESSAGING_[A-Z_]+|EXECPATH|STARTER_[A-Z_]+))$/;
 
 /** The host's own settings are never needed by the CLI. */
 const HOST_PREFIX = /^ARTEX_/;
@@ -70,6 +79,8 @@ export const SDK_ENV_DEFAULTS: Readonly<Record<string, string>> = {
 };
 
 export interface SessionEnvOptions {
+  oauthToken: string;
+  configDir: string;
   proxy?: string;
   maxOutputTokens?: number;
 }
@@ -78,8 +89,15 @@ export function shouldStrip(name: string): boolean {
   return STRIP_EXACT.has(name) || PARENT_SESSION_MARKERS.test(name) || HOST_PREFIX.test(name);
 }
 
+export function oauthToken(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
 /** The env for one SDK session: base minus stripped names, plus defaults and per-session settings. */
-export function sdkEnv(base: Readonly<Record<string, string | undefined>>, opts: SessionEnvOptions = {}): Record<string, string | undefined> {
+export function sdkEnv(base: Readonly<Record<string, string | undefined>>, opts: SessionEnvOptions): Record<string, string | undefined> {
+  const token = oauthToken(opts.oauthToken);
+  if (!token) throw new Error("no oauth_token for the Claude Code CLI");
+  if (!opts.configDir) throw new Error("no private config directory for the Claude Code CLI");
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined || shouldStrip(k)) continue;
@@ -89,6 +107,9 @@ export function sdkEnv(base: Readonly<Record<string, string | undefined>>, opts:
   env.ANTHROPIC_API_KEY = undefined;
   env.ANTHROPIC_AUTH_TOKEN = undefined;
   Object.assign(env, SDK_ENV_DEFAULTS);
+  env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  env.CLAUDE_CONFIG_DIR = opts.configDir;
+  env.CLAUDE_SECURESTORAGE_CONFIG_DIR = opts.configDir;
   if (opts.proxy) {
     env.HTTPS_PROXY = opts.proxy;
     env.HTTP_PROXY = opts.proxy;
@@ -97,4 +118,19 @@ export function sdkEnv(base: Readonly<Record<string, string | undefined>>, opts:
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(Math.floor(opts.maxOutputTokens));
   }
   return env;
+}
+
+/** A private CLAUDE_CONFIG_DIR for the CLIs of this sidecar process. */
+export function createConfigDir(root: string): string {
+  const dir = mkdtempSync(join(root, "artex-claude-config-"));
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
+export function removeConfigDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch {
+    // left in the temp directory
+  }
 }

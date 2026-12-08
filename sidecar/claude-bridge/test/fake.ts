@@ -4,14 +4,26 @@
 // session's in-process MCP server (tools/list, tools/call with the tool_use_id
 // in _meta), exactly the surface the real CLI uses. No network.
 
-import type { McpSdkServerConfigWithInstance, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AccountInfo, McpSdkServerConfigWithInstance, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { Bridge } from "../src/bridge.js";
+import { createConfigDir, removeConfigDir } from "../src/env.js";
 import type { BridgeEvent } from "../src/protocol.js";
 import type { QueryLike } from "../src/session.js";
 import { AsyncQueue } from "../src/util.js";
+
+export interface FakeAccount {
+  models: () => Promise<ModelInfo[]>;
+  account: () => Promise<AccountInfo>;
+}
+
+export const FAKE_MODELS: ModelInfo[] = [
+  { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Most capable" },
+  { value: "sonnet", resolvedModel: "claude-sonnet-5", displayName: "Sonnet", description: "Sonnet 5 · Everyday tasks" },
+  { value: "claude-opus-4-8", displayName: "Opus 4.8", description: "" },
+];
 
 export class FakeQuery implements QueryLike {
   readonly out = new AsyncQueue<SDKMessage>();
@@ -25,6 +37,10 @@ export class FakeQuery implements QueryLike {
   constructor(
     readonly options: Options,
     prompt: AsyncIterable<SDKUserMessage>,
+    private readonly fakeAccount: FakeAccount = {
+      models: async () => FAKE_MODELS,
+      account: async () => ({ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiProvider: "firstParty" }),
+    },
   ) {
     void (async () => {
       for await (const p of prompt) {
@@ -36,6 +52,14 @@ export class FakeQuery implements QueryLike {
 
   [Symbol.asyncIterator](): AsyncIterator<SDKMessage> {
     return this.out[Symbol.asyncIterator]();
+  }
+
+  supportedModels(): Promise<ModelInfo[]> {
+    return this.fakeAccount.models();
+  }
+
+  accountInfo(): Promise<AccountInfo> {
+    return this.fakeAccount.account();
   }
 
   async interrupt(): Promise<unknown> {
@@ -178,7 +202,10 @@ const harnesses: Harness[] = [];
 
 /** Closes every session the tests opened, so no temp working directory is left behind. */
 export async function disposeAll(): Promise<void> {
-  for (const h of harnesses.splice(0)) await h.bridge.shutdown();
+  for (const h of harnesses.splice(0)) {
+    await h.bridge.shutdown();
+    removeConfigDir(h.configDir);
+  }
 }
 
 export class Harness {
@@ -186,13 +213,19 @@ export class Harness {
   readonly queries: FakeQuery[] = [];
   readonly logs: string[] = [];
   readonly bridge: Bridge;
+  readonly configDir: string;
+  fakeAccount: FakeAccount = {
+    models: async () => FAKE_MODELS,
+    account: async () => ({ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiProvider: "firstParty" }),
+  };
   private waiters: (() => void)[] = [];
   private queryWaiters: (() => void)[] = [];
 
   constructor(baseEnv: Record<string, string | undefined> = {}, tmpRoot = process.env.TMPDIR || process.env.TEMP || "/tmp") {
+    this.configDir = createConfigDir(tmpRoot);
     this.bridge = new Bridge({
       queryFn: ({ prompt, options }) => {
-        const q = new FakeQuery(options, prompt);
+        const q = new FakeQuery(options, prompt, this.fakeAccount);
         this.queries.push(q);
         for (const w of this.queryWaiters.splice(0)) w();
         return q;
@@ -204,8 +237,10 @@ export class Harness {
       log: (msg, fields) => this.logs.push(`${msg} ${JSON.stringify(fields ?? {})}`),
       baseEnv,
       tmpRoot,
+      configDir: this.configDir,
       correlateWaitMs: 300,
       interruptWaitMs: 200,
+      modelsTimeoutMs: 300,
     });
     harnesses.push(this);
   }
