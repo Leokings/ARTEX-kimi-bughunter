@@ -87,6 +87,15 @@ const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 // claude-oauth defaults, mirrored from agent/claude_bridge.go (applied server-side when left empty).
 const CLAUDE_OAUTH_DEFAULT_MODEL = "opus";
 const CLAUDE_OAUTH_DEFAULT_EFFORT = "high";
+// Kimi Code: a claude-oauth profile with Kimi's Anthropic-compatible base URL
+// (agent/claude_bridge_endpoint.go). UI-only preset, derived from the base URL.
+const KIMI_CODE_PRESET = "kimi-code";
+const KIMI_CODE_BASE_URL = "https://api.kimi.ai/coding";
+const KIMI_CODE_BASE_URL_CN = "https://api.kimi.com/coding";
+const KIMI_CODE_DEFAULT_MODEL = "k3.1-pro";
+function isBridgeEndpoint(format: string | undefined, baseUrl: string | undefined) {
+  return format === "claude-oauth" && !!baseUrl?.trim();
+}
 const NO_TOKEN_HINT = t("No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.");
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
@@ -455,7 +464,13 @@ function ProfileSheet({
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening of a profile, with its stored values
   React.useEffect(() => {
     if (!open || profile?.format !== "claude-oauth") return;
-    void loadModels({ silent: true, format: "claude-oauth", apiKey: "", proxy: profile.proxy ?? "" });
+    void loadModels({
+      silent: true,
+      format: "claude-oauth",
+      apiKey: "",
+      proxy: profile.proxy ?? "",
+      baseUrl: profile.base_url ?? "",
+    });
   }, [open, profile]);
 
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
@@ -466,12 +481,20 @@ function ProfileSheet({
     return models.filter((m) => m.toLowerCase().includes(q));
   }, [models, modelQuery]);
 
-  async function loadModels(opts: { silent?: boolean; format?: ProfileFormat; apiKey?: string; proxy?: string } = {}) {
+  async function loadModels(
+    opts: { silent?: boolean; format?: ProfileFormat; apiKey?: string; proxy?: string; baseUrl?: string } = {},
+  ) {
     if (loadingModels) return;
     const f = opts.format ?? format;
     dispatch({ type: "modelsLoadStarted" });
     try {
-      const r = await api.fetchLLMModels(f, baseUrl, opts.apiKey ?? apiKey, opts.proxy ?? proxy, profileId);
+      const r = await api.fetchLLMModels(
+        f,
+        opts.baseUrl ?? baseUrl,
+        opts.apiKey ?? apiKey,
+        opts.proxy ?? proxy,
+        profileId,
+      );
       if (formatRef.current !== f) return;
       if (r.ok && r.models && r.models.length > 0) {
         dispatch({ type: "modelsLoaded", models: r.models, info: r.model_info, open: !opts.silent });
@@ -607,6 +630,17 @@ function ProfileSheet({
 
   const currentModelInfo = modelInfo[model.trim()];
   const tokenHint = profile?.format === "claude-oauth" ? keyHint : "";
+  const kimi = isBridgeEndpoint(format, baseUrl);
+  let formatSelectValue: string = format;
+  if (compatPreset) formatSelectValue = OPENAI_COMPATIBLE_PRESET;
+  else if (kimi) formatSelectValue = KIMI_CODE_PRESET;
+  let modelListHelp = t(
+    "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.",
+  );
+  if (kimi)
+    modelListHelp = t(
+      "The list is Kimi Code's model IDs. Type an ID exactly: Kimi runs a mistyped one on its fallback model.",
+    );
   let keyPlaceholder = "sk-…";
   let keyLabel = "API Key";
   let basePlaceholder = "https://api.openai.com/v1";
@@ -622,7 +656,7 @@ function ProfileSheet({
     if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   } else if (format === "claude-oauth") {
     // The default when left empty; a CLI alias (opus, sonnet, haiku) or another full model ID works too.
-    modelPlaceholder = CLAUDE_OAUTH_DEFAULT_MODEL;
+    modelPlaceholder = kimi ? KIMI_CODE_DEFAULT_MODEL : CLAUDE_OAUTH_DEFAULT_MODEL;
   } else if (keyHint) {
     keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
   }
@@ -668,12 +702,45 @@ function ProfileSheet({
             <div className="grid gap-2">
               <Label>{t("Format")}</Label>
               <Select
-                value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
+                value={formatSelectValue}
                 onValueChange={(v) => {
+                  if (v === KIMI_CODE_PRESET) {
+                    // Kimi Code is claude-oauth on Kimi's endpoint: the Claude Code CLI
+                    // runs with ANTHROPIC_BASE_URL and the Kimi key. Neither credential
+                    // carries over to the other.
+                    if (kimi) return;
+                    setField({
+                      compatPreset: false,
+                      format: "claude-oauth",
+                      baseUrl: KIMI_CODE_BASE_URL,
+                      model: isNew || format !== "claude-oauth" || !model ? KIMI_CODE_DEFAULT_MODEL : model,
+                      effort: effort === NONE ? CLAUDE_OAUTH_DEFAULT_EFFORT : effort,
+                    });
+                    dispatch({ type: "tokenChanged", apiKey: "" });
+                    formatRef.current = "claude-oauth";
+                    void loadModels({ silent: true, format: "claude-oauth", apiKey: "", baseUrl: KIMI_CODE_BASE_URL });
+                    return;
+                  }
+                  if (kimi) {
+                    // Leaving Kimi Code: no Kimi URL, key or model goes along.
+                    setField({ baseUrl: "", model: "" });
+                    dispatch({ type: "tokenChanged", apiKey: "" });
+                    if (v === "claude-oauth") {
+                      setField({ model: CLAUDE_OAUTH_DEFAULT_MODEL });
+                      void loadModels({ silent: true, format: "claude-oauth", apiKey: "", baseUrl: "" });
+                      return;
+                    }
+                  }
                   // The preset is not a wire format: it selects openai and is
                   // remembered only for the placeholder and the hint below.
                   const preset = v === OPENAI_COMPATIBLE_PRESET;
-                  setField({ compatPreset: preset, format: preset ? "openai" : (v as ProfileFormat) });
+                  setField({
+                    compatPreset: preset,
+                    format: preset ? "openai" : (v as ProfileFormat),
+                    // A base URL on claude-oauth means an endpoint (Kimi Code): one typed for
+                    // the previous format must not turn the subscription profile into one.
+                    ...(v === "claude-oauth" ? { baseUrl: "" } : {}),
+                  });
                   // A new subscription profile starts on the strongest model at high effort
                   // (the server applies the same defaults to an empty field).
                   if (isNew && v === "claude-oauth") {
@@ -702,6 +769,7 @@ function ProfileSheet({
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                   <SelectItem value="claude-oauth">Claude OAuth</SelectItem>
+                  <SelectItem value={KIMI_CODE_PRESET}>Kimi Code (subscription)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -787,15 +855,57 @@ function ProfileSheet({
               <p className="text-muted-foreground text-xs">
                 {currentModelInfo?.display_name
                   ? [currentModelInfo.display_name, currentModelInfo.description].filter(Boolean).join(" · ")
-                  : t(
-                      "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.",
-                    )}
+                  : modelListHelp}
                 {modelsError && <span className="block text-destructive">{modelsError}</span>}
               </p>
             )}
           </div>
 
-          {format === "claude-oauth" ? (
+          {kimi && (
+            <>
+              <div className="grid gap-2">
+                <Label>{t("Kimi Code endpoint")}</Label>
+                <Select
+                  value={baseUrl.trim().replace(/\/+$/, "")}
+                  onValueChange={(v) => {
+                    if (v === baseUrl.trim().replace(/\/+$/, "")) return;
+                    // A key belongs to one domain's account: re-enter it after switching.
+                    setField({ baseUrl: v });
+                    dispatch({ type: "tokenChanged", apiKey: "" });
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={KIMI_CODE_BASE_URL}>{t("International")} · api.kimi.ai</SelectItem>
+                    <SelectItem value={KIMI_CODE_BASE_URL_CN}>{t("Mainland China")} · api.kimi.com</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="p-kimi-key">{t("Kimi Code API key")}</Label>
+                <Input
+                  id="p-kimi-key"
+                  type="password"
+                  className="font-mono"
+                  placeholder={tokenHint ? t("Set ({hint}); leave empty to keep it", { hint: tokenHint }) : "sk-kimi-…"}
+                  value={apiKey}
+                  onChange={(e) => dispatch({ type: "tokenChanged", apiKey: e.target.value })}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                />
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "Create a key in the Kimi Code console and paste it here; it is stored encrypted. Claude Code runs on Kimi's Anthropic-compatible endpoint with this key, and no Claude login is used. Kimi's terms limit subscriptions to interactive use: automated runs can get the account limited.",
+                  )}
+                </p>
+              </div>
+            </>
+          )}
+          {!kimi && format === "claude-oauth" && (
             <div className="grid gap-2">
               <Label htmlFor="p-oauth-token">CLAUDE_CODE_OAUTH_TOKEN</Label>
               <Input
@@ -821,7 +931,8 @@ function ProfileSheet({
                 )}
               </p>
             </div>
-          ) : (
+          )}
+          {format !== "claude-oauth" && (
             <div className="grid gap-2">
               <Label htmlFor="p-base-url">
                 {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}

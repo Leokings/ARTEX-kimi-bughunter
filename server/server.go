@@ -1863,7 +1863,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if cfg.Format == agent.FormatClaudeOAuth && cfg.APIKey == "" {
-		token, withheld := claudeOAuthStoredToken(stored, cfg.Proxy)
+		token, withheld := claudeOAuthStoredToken(stored, cfg.BaseURL, cfg.Proxy)
 		if withheld {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeTokenWithheld})
 			return

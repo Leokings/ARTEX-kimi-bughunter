@@ -40,8 +40,10 @@ import (
 // added turn error kind refusal: a version 2 sidecar reports a refused reply as
 // an ordinary turn, so this host refuses to run with one. Version 4 added the
 // required per-session oauth_token and the models command: a version 3 sidecar
-// would ignore the token and run on its own login.
-const bridgeProtocolVersion = 4
+// would ignore the token and run on its own login. Version 5 added base_url (an
+// Anthropic-compatible endpoint such as Kimi Code): a version 4 sidecar would
+// ignore it and send that endpoint's API key to Anthropic as an OAuth token.
+const bridgeProtocolVersion = 5
 
 // defaultClaudeOAuthModel and defaultClaudeOAuthEffort apply to every role
 // whose profile (or ARTEX_LLM_MODEL / reasoning effort) leaves them unset:
@@ -73,6 +75,9 @@ type bridgeSessionOptions struct {
 	MaxOutputTokens int             `json:"max_output_tokens,omitempty"`
 	Proxy           string          `json:"proxy,omitempty"`
 	OAuthToken      string          `json:"oauth_token,omitempty"`
+	// BaseURL is an Anthropic-compatible endpoint (Kimi Code); OAuthToken is
+	// then that endpoint's API key. Empty: the Claude subscription.
+	BaseURL string `json:"base_url,omitempty"`
 }
 
 type bridgeOpenCmd struct {
@@ -103,6 +108,9 @@ type claudeBridgeProvider struct {
 	thinking string // profile thinking switch: "", "enabled" or "disabled"
 	effort   string
 	proxy    string
+	// baseURL is the Anthropic-compatible endpoint of a Kimi Code style
+	// profile ("" = the Claude subscription); token is then its API key.
+	baseURL string
 	// token is the profile's setup-token ("" fails with a 401); credential its
 	// ClaudeCredentialKey, which keys the quota hold and the session digest.
 	token      string
@@ -196,6 +204,10 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 	if err := validateClaudeBridgeProxy(proxy); err != nil {
 		return nil, err
 	}
+	baseURL := normalizeBridgeBaseURL(c.BaseURL)
+	if err := validateBridgeBaseURL(baseURL); err != nil {
+		return nil, err
+	}
 	token := strings.TrimSpace(c.APIKey)
 	effort := strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
 	switch {
@@ -206,7 +218,7 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 	}
 	model := strings.TrimSpace(c.Model)
 	if model == "" {
-		model = defaultClaudeOAuthModel
+		model = defaultBridgeModel(baseURL)
 	}
 	return &claudeBridgeProvider{
 		host:       host,
@@ -214,6 +226,7 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 		thinking:   strings.TrimSpace(c.ThinkingType),
 		effort:     effort,
 		proxy:      proxy,
+		baseURL:    baseURL,
 		token:      token,
 		credential: ClaudeCredentialKey(token),
 		sessions:   map[string]*bridgeSession{},
@@ -226,7 +239,7 @@ func newClaudeBridgeProvider(c Config, host *bridgeHost) (*claudeBridgeProvider,
 // stop sequences and the cache boundary have no SDK equivalent. The model is
 // the profile's; run replaces it with the refusal fallback where one applies.
 func (p *claudeBridgeProvider) sessionOptions(req llm.CompletionRequest, token string) bridgeSessionOptions {
-	o := bridgeSessionOptions{Model: p.model, Effort: p.effort, MaxOutputTokens: req.MaxTokens, Proxy: p.proxy, OAuthToken: token}
+	o := bridgeSessionOptions{Model: p.model, Effort: p.effort, MaxOutputTokens: req.MaxTokens, Proxy: p.proxy, OAuthToken: token, BaseURL: p.baseURL}
 	var segs []string
 	for _, s := range req.System {
 		if s = strings.TrimSpace(s); s != "" {
@@ -252,7 +265,12 @@ func (p *claudeBridgeProvider) sessionOptions(req llm.CompletionRequest, token s
 		// makes the thinking text visible (the CLI default streams it empty).
 		o.Thinking = &bridgeThinking{Type: "adaptive", Display: "summarized"}
 	case "disabled":
-		o.Thinking = &bridgeThinking{Type: "disabled"}
+		// Kimi's K3.1 Pro models think on every turn and answer an explicit
+		// "disabled" with HTTP 400, and compaction summaries force it: on an
+		// endpoint the switch is left out and the model's own default applies.
+		if p.baseURL == "" {
+			o.Thinking = &bridgeThinking{Type: "disabled"}
+		}
 	}
 	return o
 }

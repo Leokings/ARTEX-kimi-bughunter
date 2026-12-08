@@ -2886,5 +2886,11 @@
   "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "工作已在安全的位置停下，将于 {time} 自动恢复；不会使用其他 LLM 配置。保存可立即恢复：如果订阅仍处于额度上限，任务会再次等待。",
   "No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.": "未保存 Token：保存 CLAUDE_CODE_OAUTH_TOKEN 之前，此配置无法调用。",
   "No token configured": "未配置 Token",
-  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "在有浏览器的机器上运行 <b>claude setup-token</b>，然后把 Token 粘贴到这里；它会像 API Key 一样加密保存。不使用 API Key 或 Base URL。"
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "在有浏览器的机器上运行 <b>claude setup-token</b>，然后把 Token 粘贴到这里；它会像 API Key 一样加密保存。不使用 API Key 或 Base URL。",
+  "Create a key in the Kimi Code console and paste it here; it is stored encrypted. Claude Code runs on Kimi's Anthropic-compatible endpoint with this key, and no Claude login is used. Kimi's terms limit subscriptions to interactive use: automated runs can get the account limited.": "在 Kimi Code 控制台创建密钥并粘贴到这里；密钥加密存储。Claude Code 使用此密钥运行在 Kimi 的 Anthropic 兼容端点上，不使用 Claude 登录。Kimi 的条款将订阅限于交互式使用：自动化运行可能导致账号受限。",
+  "International": "国际",
+  "Kimi Code API key": "Kimi Code API 密钥",
+  "Kimi Code endpoint": "Kimi Code 端点",
+  "Mainland China": "中国大陆",
+  "The list is Kimi Code's model IDs. Type an ID exactly: Kimi runs a mistyped one on its fallback model.": "列表为 Kimi Code 的模型 ID。请准确输入 ID：输错的 ID 会被 Kimi 以其回退模型运行。"
 }

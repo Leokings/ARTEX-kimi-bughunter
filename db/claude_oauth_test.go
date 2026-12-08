@@ -35,7 +35,14 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 		}
 		return h
 	}
-	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", BaseURL: "https://typed.example", Model: "sonnet", Streaming: true}); err != nil {
+	// A base URL is kept: it makes the profile an endpoint profile (Kimi Code).
+	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", BaseURL: "https://api.kimi.ai/coding", Model: "k3.1-pro", Streaming: true}); err != nil {
+		t.Fatal(err)
+	}
+	if p := load(); p.Format != "claude-oauth" || p.APIKey != "" || hint() != "" || p.BaseURL != "https://api.kimi.ai/coding" {
+		t.Fatalf("endpoint profile stored %q key=%v hint=%q base=%q", p.Format, p.APIKey != "", hint(), p.BaseURL)
+	}
+	if _, err := d.SaveProfile(&LLMProfile{ID: id, Name: name, Format: "claude-oauth", Model: "sonnet", Streaming: true}); err != nil {
 		t.Fatal(err)
 	}
 	if p := load(); p.Format != "claude-oauth" || p.APIKey != "" || hint() != "" || p.BaseURL != "" {

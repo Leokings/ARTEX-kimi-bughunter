@@ -66,7 +66,7 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 	if rec := save(map[string]any{"proxy": "socks5://127.0.0.1:1080"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("a socks5 proxy is not usable by the Claude CLI: HTTP %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := save(map[string]any{"base_url": "https://typed.example", "api_key": ""}); rec.Code != http.StatusOK {
+	if rec := save(map[string]any{"base_url": "", "api_key": ""}); rec.Code != http.StatusOK {
 		t.Fatalf("switching to claude-oauth without a token: HTTP %d %s", rec.Code, rec.Body.String())
 	}
 	if p := load(); p.Format != "claude-oauth" || p.APIKey != "" || p.BaseURL != "" {
@@ -97,7 +97,7 @@ func TestClaudeOAuthProfileToken(t *testing.T) {
 	if rec := save(map[string]any{"model": "opus"}); rec.Code != http.StatusOK || load().APIKey != claudeTestToken {
 		t.Fatalf("a blank token must keep the saved one: HTTP %d", rec.Code)
 	}
-	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "CLAUDE_CODE_OAUTH_TOKEN") {
+	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "enter the token or API key again") {
 		t.Fatalf("proxy change with a saved token: HTTP %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := save(map[string]any{"proxy": "http://1.1.1.1:3128", "api_key": claudeTestToken + "2"}); rec.Code != http.StatusOK || load().APIKey != claudeTestToken+"2" || load().Proxy != "http://1.1.1.1:3128" {
@@ -234,7 +234,7 @@ func TestClaudeOAuthModelListPrefersAPIModels(t *testing.T) {
 	list := func() map[string]any {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		s.listClaudeModels(rec, httptest.NewRequest(http.MethodPost, "/api/llm/models", nil), claudeTestToken, "", nil)
+		s.listClaudeModels(rec, httptest.NewRequest(http.MethodPost, "/api/llm/models", nil), claudeTestToken, "", "", nil)
 		var out map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
@@ -294,5 +294,52 @@ func TestClaudeOAuthModelsAPIUsesProfileProxy(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "Models API") || strings.Contains(logs.String(), "TESTONLY") {
 		t.Fatalf("log: %s", logs.String())
+	}
+}
+
+// A Kimi Code profile (claude-oauth with Kimi's base URL) gets Kimi's model
+// list without any request: its key never reaches the Anthropic Models API or
+// the Claude Code model list.
+func TestClaudeOAuthEndpointModelListMakesNoRequest(t *testing.T) {
+	prev, prevAPI := claudeModelList, claudeAPIModelList
+	t.Cleanup(func() { claudeModelList, claudeAPIModelList = prev, prevAPI })
+	claudeModelList = func(context.Context, string, string) ([]agent.ClaudeModel, error) {
+		t.Fatal("the Claude Code model list was asked for an endpoint profile")
+		return nil, nil
+	}
+	claudeAPIModelList = func(context.Context, *http.Client, string) ([]agent.ClaudeModel, error) {
+		t.Fatal("the Anthropic Models API was called with an endpoint profile's key")
+		return nil, nil
+	}
+	s := &Server{}
+	for base, wantOK := range map[string]bool{"https://api.kimi.ai/coding/": true, agent.KimiCodeBaseURLCN: true, "https://gateway.example/anthropic": false} {
+		rec := httptest.NewRecorder()
+		s.listClaudeModels(rec, httptest.NewRequest(http.MethodPost, "/api/llm/models", nil), "sk-kimi-TESTONLYTESTONLYTESTONLY", base, "", nil)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["ok"] != wantOK {
+			t.Fatalf("%s: %s", base, rec.Body.String())
+		}
+		if wantOK {
+			models, _ := out["models"].([]any)
+			if len(models) != len(agent.KimiCodeModels) || models[0] != "k3.1-pro" {
+				t.Fatalf("%s: models %v", base, models)
+			}
+		}
+	}
+}
+
+// A saved Kimi key is only handed out for the endpoint and proxy it was saved for.
+func TestClaudeOAuthStoredTokenFollowsEndpoint(t *testing.T) {
+	stored := &db.LLMProfile{Format: string(agent.FormatClaudeOAuth), BaseURL: agent.KimiCodeBaseURL, APIKey: "sk-kimi-TESTONLYTESTONLYTESTONLY"}
+	if tok, withheld := claudeOAuthStoredToken(stored, "https://api.kimi.ai/coding/", ""); tok == "" || withheld {
+		t.Fatalf("same endpoint: token %v withheld %v", tok != "", withheld)
+	}
+	for _, base := range []string{"", agent.KimiCodeBaseURLCN, "https://evil.example/coding"} {
+		if tok, withheld := claudeOAuthStoredToken(stored, base, ""); tok != "" || !withheld {
+			t.Fatalf("endpoint %q: token handed out", base)
+		}
 	}
 }

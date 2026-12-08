@@ -761,3 +761,49 @@ describe("models command", () => {
     assert.deepEqual(modelEntries(undefined), []);
   });
 });
+
+describe("endpoint sessions (Kimi Code)", () => {
+  const KIMI_KEY = `sk-kimi-${"K".repeat(40)}`;
+  const KIMI_URL = "https://api.kimi.ai/coding";
+
+  it("runs the CLI on the endpoint with the API key and no Claude login", async () => {
+    const h = new Harness({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-inherited-server-login", ANTHROPIC_MODEL: "opus", PATH: "/bin" });
+    const cmd = openCmd("k1", "t1", []);
+    await h.send({ ...cmd, options: { ...cmd.options, model: "k3.1-pro", oauth_token: KIMI_KEY, base_url: KIMI_URL } });
+    const q = await h.query(0);
+    const env = q.options.env ?? {};
+    assert.equal(env.ANTHROPIC_BASE_URL, KIMI_URL);
+    assert.equal(env.ANTHROPIC_API_KEY, KIMI_KEY);
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(env.ANTHROPIC_AUTH_TOKEN, undefined);
+    assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
+    for (const slot of ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"]) {
+      assert.equal(env[slot], "k3.1-pro", slot);
+    }
+    assert.equal(q.options.model, "k3.1-pro");
+  });
+
+  it("refuses a base_url that is not a plain https URL", async () => {
+    const h = new Harness();
+    const bad = ["http://api.kimi.ai/coding", "https://user:pw@api.kimi.ai/coding", "https://api.kimi.ai/coding?x=1", "not a url"];
+    for (const [i, base_url] of bad.entries()) {
+      const cmd = openCmd(`b${i}`, `t${i}`, []);
+      await h.send({ ...cmd, options: { ...cmd.options, oauth_token: KIMI_KEY, base_url } });
+      const err = await h.waitEvent("turn_error", (e) => e.session === `b${i}`);
+      assert.equal(err.error.kind, "bad_request", base_url);
+    }
+    assert.equal(h.queries.length, 0, "no CLI starts on a refused endpoint");
+  });
+
+  it("sdkEnv without a base URL keeps the subscription login and pins nothing", () => {
+    const env = sdkEnv({ ANTHROPIC_BASE_URL: "https://elsewhere.example", ANTHROPIC_DEFAULT_HAIKU_MODEL: "x" }, { oauthToken: TOKEN, configDir: "/tmp/private", model: "haiku" });
+    assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+    assert.equal(env.ANTHROPIC_BASE_URL, undefined);
+    assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, undefined);
+    assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  });
+
+  it("scrubs sk- keys from text", () => {
+    assert.ok(!scrub(`401 for key ${KIMI_KEY}`).includes(KIMI_KEY));
+  });
+});

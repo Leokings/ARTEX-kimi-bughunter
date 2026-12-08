@@ -19,6 +19,7 @@ const STATUS: Partial<Record<ErrorKind, number>> = {
 
 const SECRET_PATTERNS: RegExp[] = [
   /sk-ant-[A-Za-z0-9_-]+/g, // Anthropic API keys and OAuth tokens
+  /\bsk-[A-Za-z0-9_-]{16,}/g, // other sk- API keys (Kimi Code and OpenAI-style)
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, // JWTs
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, // account email

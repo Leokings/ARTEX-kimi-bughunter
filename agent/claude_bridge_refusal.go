@@ -112,6 +112,10 @@ func (p *claudeBridgeProvider) callModel(key, override string) string {
 func (p *claudeBridgeProvider) onRefusal(key, current string, re *bridgeRefusalError, inPlace bool) (to, why string) {
 	target := claudeRefusalFallback
 	switch {
+	case p.baseURL != "":
+		// An endpoint profile (Kimi Code) serves no Claude model to move to.
+		re.note = "no refusal fallback on a custom endpoint"
+		return "", ""
 	case sameBridgeModel(current, target):
 		re.note = "already on the refusal fallback model " + target
 		return "", ""

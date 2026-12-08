@@ -2217,7 +2217,7 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case p.Format == "claude-oauth" && stored.Format != "claude-oauth":
 				case p.Format == "claude-oauth" && stored.APIKey != "":
-					writeErr(w, 400, "enter the CLAUDE_CODE_OAUTH_TOKEN again when changing the proxy; the saved token is only sent over the route it was saved for")
+					writeErr(w, 400, "enter the token or API key again when changing the endpoint or proxy; the saved one is only sent over the route it was saved for")
 					return
 				case p.Format != "claude-oauth" && stored.APIKey != "":
 					writeErr(w, 400, "enter the API key when changing the provider, base URL or proxy; the saved key is only sent over the route it was saved for")
@@ -2303,8 +2303,10 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if p.Format == "claude-oauth" {
-		p.BaseURL = ""
-		if _, err := agent.ConfigFrom(p.Format, p.Model, "", p.APIKey, p.Proxy).NewProvider(); err != nil {
+		// Empty: the Claude subscription. Set: an Anthropic-compatible endpoint
+		// (Kimi Code), stored in its canonical form.
+		p.BaseURL = agent.ConfigFrom(p.Format, "", p.BaseURL, "", "").BaseURL
+		if _, err := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy).NewProvider(); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
@@ -2916,7 +2918,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.TrimSpace(req.Provider) == "claude-oauth" {
-		s.listClaudeModels(w, r, strings.TrimSpace(req.APIKey), strings.TrimSpace(req.Proxy), storedProfile)
+		s.listClaudeModels(w, r, strings.TrimSpace(req.APIKey), strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.Proxy), storedProfile)
 		return
 	}
 	// Resolve API key: form input > profile stored key. The stored key is only

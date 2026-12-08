@@ -2886,5 +2886,11 @@
   "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Çalışma temiz bir noktada durdu ve {time} itibarıyla kendiliğinden devam edecek; başka bir LLM profili kullanılmaz. Kaydetmek işi şimdi sürdürür: abonelik hâlâ sınırındaysa görev yeniden bekler.",
   "No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.": "Kayıtlı token yok: bir CLAUDE_CODE_OAUTH_TOKEN kaydedilene kadar bu profil çağrılamaz.",
   "No token configured": "Token yapılandırılmadı",
-  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Tarayıcısı olan bir makinede <b>claude setup-token</b> komutunu çalıştırın ve token'ı buraya yapıştırın; bir API anahtarı gibi şifrelenmiş olarak saklanır. API anahtarı veya temel URL kullanılmaz."
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Tarayıcısı olan bir makinede <b>claude setup-token</b> komutunu çalıştırın ve token'ı buraya yapıştırın; bir API anahtarı gibi şifrelenmiş olarak saklanır. API anahtarı veya temel URL kullanılmaz.",
+  "Create a key in the Kimi Code console and paste it here; it is stored encrypted. Claude Code runs on Kimi's Anthropic-compatible endpoint with this key, and no Claude login is used. Kimi's terms limit subscriptions to interactive use: automated runs can get the account limited.": "Kimi Code konsolunda bir anahtar oluşturun ve buraya yapıştırın; şifrelenmiş olarak saklanır. Claude Code bu anahtarla Kimi'nin Anthropic uyumlu uç noktasında çalışır ve Claude oturumu kullanılmaz. Kimi'nin koşulları abonelikleri etkileşimli kullanımla sınırlar: otomatik çalıştırmalar hesabın kısıtlanmasına yol açabilir.",
+  "International": "Uluslararası",
+  "Kimi Code API key": "Kimi Code API anahtarı",
+  "Kimi Code endpoint": "Kimi Code uç noktası",
+  "Mainland China": "Çin Anakarası",
+  "The list is Kimi Code's model IDs. Type an ID exactly: Kimi runs a mistyped one on its fallback model.": "Liste, Kimi Code model kimliklerini içerir. Kimliği tam olarak yazın: Kimi yanlış yazılmış bir kimliği yedek modelinde çalıştırır."
 }

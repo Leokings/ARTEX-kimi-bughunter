@@ -55,7 +55,7 @@ export async function listModels(id: string, options: ModelsOptions | undefined,
         strictMcpConfig: true,
         persistSession: false,
         cwd,
-        env: sdkEnv(deps.baseEnv, { oauthToken: oauthToken(options?.oauth_token), configDir: deps.configDir, proxy: options?.proxy }),
+        env: sdkEnv(deps.baseEnv, { oauthToken: oauthToken(options?.oauth_token), configDir: deps.configDir, proxy: options?.proxy, baseUrl: options?.base_url }),
         stderr: (s: string) => {
           const line = scrub(s);
           if (line) deps.log("cli stderr", { models: id, line });

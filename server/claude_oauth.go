@@ -19,13 +19,15 @@ var (
 
 const claudeAPIModelsTimeout = 10 * time.Second
 
-// claudeOAuthStoredToken returns a stored claude-oauth profile's token for a
-// request on proxy. withheld: the token exists but was saved for another proxy.
-func claudeOAuthStoredToken(stored *db.LLMProfile, proxy string) (token string, withheld bool) {
+// claudeOAuthStoredToken returns a stored claude-oauth profile's token (or, for
+// an endpoint profile such as Kimi Code, its API key) for a request on baseURL
+// and proxy. withheld: the token exists but was saved for another endpoint or
+// proxy.
+func claudeOAuthStoredToken(stored *db.LLMProfile, baseURL, proxy string) (token string, withheld bool) {
 	if stored == nil || stored.Format != string(agent.FormatClaudeOAuth) || strings.TrimSpace(stored.APIKey) == "" {
 		return "", false
 	}
-	if !sameLLMRoute(stored.Format, "", proxy, stored.Format, stored.BaseURL, stored.Proxy) {
+	if !sameLLMRoute(stored.Format, baseURL, proxy, stored.Format, stored.BaseURL, stored.Proxy) {
 		return "", true
 	}
 	return strings.TrimSpace(stored.APIKey), false
@@ -33,12 +35,27 @@ func claudeOAuthStoredToken(stored *db.LLMProfile, proxy string) (token string, 
 
 // listClaudeModels answers POST /api/llm/models for claude-oauth: the Models
 // API list for the profile's token, else Claude Code's own list. No token, or
-// a 401, is reported as agent.ClaudeTokenMessage.
-func (s *Server) listClaudeModels(w http.ResponseWriter, r *http.Request, formToken, proxy string, stored *db.LLMProfile) {
+// a 401, is reported as agent.ClaudeTokenMessage. An endpoint profile (Kimi
+// Code) gets the endpoint's fixed list instead: its key is never sent to the
+// Anthropic Models API, and no request is made at all.
+func (s *Server) listClaudeModels(w http.ResponseWriter, r *http.Request, formToken, baseURL, proxy string, stored *db.LLMProfile) {
+	if base := agent.ConfigFrom(string(agent.FormatClaudeOAuth), "", baseURL, "", "").BaseURL; base != "" {
+		models := agent.BridgeEndpointModels(base)
+		if len(models) == 0 {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "this endpoint has no known model list; enter a model ID by hand"})
+			return
+		}
+		values := make([]string, 0, len(models))
+		for _, m := range models {
+			values = append(values, m.Value)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "models": values, "model_info": models})
+		return
+	}
 	token := formToken
 	if token == "" {
 		var withheld bool
-		if token, withheld = claudeOAuthStoredToken(stored, proxy); withheld {
+		if token, withheld = claudeOAuthStoredToken(stored, "", proxy); withheld {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": claudeTokenWithheld})
 			return
 		}
@@ -97,7 +114,7 @@ func (s *Server) claudeAPIModels(ctx context.Context, token, proxy string, proxy
 	return models, err
 }
 
-const claudeTokenWithheld = "the saved CLAUDE_CODE_OAUTH_TOKEN is only sent over the proxy it was saved for: enter the token again to use a different proxy"
+const claudeTokenWithheld = "the saved token or API key is only sent over the endpoint and proxy it was saved for: enter it again to use a different endpoint or proxy"
 
 func claudeModelsError(err error) string {
 	if agent.IsClaudeAuthError(err) {

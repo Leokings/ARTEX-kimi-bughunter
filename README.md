@@ -2,11 +2,16 @@
 
 <img src="web/public/logo.svg" width="84" alt="ARTEX logo" />
 
-# ARTEX · Claude subscription bridge
+# ARTEX · Claude and Kimi Code subscription bridge
 
-**Upstream [ARTEX](https://github.com/BaaRai/ARTEX), plus a bridge that runs it on your Claude Code subscription.**
+**Upstream [ARTEX](https://github.com/BaaRai/ARTEX), plus a bridge that runs it on your Claude Code or Kimi Code subscription.**
 
-[Bridge guide](docs/claude-oauth.md) · [Sidecar protocol](sidecar/claude-bridge/PROTOCOL.md) · [Upstream ARTEX](https://github.com/BaaRai/ARTEX) · [Install guide](INSTALL.md)
+> This repository is a fork of [cos7/ARTEX-claude-bughunter](https://github.com/cos7/ARTEX-claude-bughunter)
+> that adds a **Kimi Code** profile option: the same Claude Code CLI bridge, pointed at Kimi's
+> Anthropic-compatible endpoint with a Kimi Code API key. See the **[Kimi Code guide](docs/kimi-code.md)**,
+> and read Kimi's terms: Kimi Code subscriptions are meant for interactive use.
+
+[Kimi Code guide](docs/kimi-code.md) · [Bridge guide](docs/claude-oauth.md) · [Sidecar protocol](sidecar/claude-bridge/PROTOCOL.md) · [Upstream ARTEX](https://github.com/BaaRai/ARTEX) · [Install guide](INSTALL.md)
 
 </div>
 
@@ -61,8 +66,8 @@ changes small so upstream releases merge cleanly; upstream's documentation appli
 ## Quick start (Docker)
 
 ```bash
-git clone https://github.com/cos7/ARTEX-claude-bughunter.git
-cd ARTEX-claude-bughunter
+git clone https://github.com/Leokings/ARTEX-kimi-bughunter.git
+cd ARTEX-kimi-bughunter
 cp .env.example .env
 #   POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN   as upstream
 docker compose build artex artex-runner
@@ -76,6 +81,10 @@ Then in the panel: **System → LLM Profiles → New**, format *Claude OAuth*. R
 environment-only setup, never a machine `claude` login). The model picker lists what the
 Anthropic Models API returns for the token. The default model is `opus` at `high` effort;
 *Test connection* makes one real call. Bind the profile to the roles you want.
+
+**Kimi Code instead:** pick format *Kimi Code (subscription)*, choose the International or
+Mainland China endpoint, paste your Kimi Code API key, keep the default model `k3.1-pro` (or
+pick another from the list), *Test connection*, and bind it. Details in [docs/kimi-code.md](docs/kimi-code.md).
 
 From source: build the sidecar once (`cd sidecar/claude-bridge && npm ci && npm run build`,
 Node 22), get a token with `claude setup-token`, then follow upstream's [install guide](INSTALL.md).

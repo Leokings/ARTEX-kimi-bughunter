@@ -2886,5 +2886,11 @@
   "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Công việc đã dừng ở một điểm an toàn và sẽ tự tiếp tục lúc {time}; không dùng hồ sơ LLM nào khác. Lưu sẽ tiếp tục ngay: nếu gói đăng ký vẫn ở giới hạn, tác vụ sẽ chờ tiếp.",
   "No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.": "Chưa lưu token: không thể gọi hồ sơ này cho đến khi lưu một CLAUDE_CODE_OAUTH_TOKEN.",
   "No token configured": "Chưa cấu hình token",
-  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Chạy <b>claude setup-token</b> trên một máy có trình duyệt rồi dán token vào đây; token được lưu mã hóa giống như API key. Không dùng API key hay base URL."
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Chạy <b>claude setup-token</b> trên một máy có trình duyệt rồi dán token vào đây; token được lưu mã hóa giống như API key. Không dùng API key hay base URL.",
+  "Create a key in the Kimi Code console and paste it here; it is stored encrypted. Claude Code runs on Kimi's Anthropic-compatible endpoint with this key, and no Claude login is used. Kimi's terms limit subscriptions to interactive use: automated runs can get the account limited.": "Tạo khóa trong bảng điều khiển Kimi Code và dán vào đây; khóa được lưu mã hóa. Claude Code chạy trên điểm cuối tương thích Anthropic của Kimi bằng khóa này và không dùng đăng nhập Claude. Điều khoản của Kimi giới hạn gói đăng ký cho mục đích sử dụng tương tác: chạy tự động có thể khiến tài khoản bị giới hạn.",
+  "International": "Quốc tế",
+  "Kimi Code API key": "Khóa API Kimi Code",
+  "Kimi Code endpoint": "Điểm cuối Kimi Code",
+  "Mainland China": "Trung Quốc đại lục",
+  "The list is Kimi Code's model IDs. Type an ID exactly: Kimi runs a mistyped one on its fallback model.": "Danh sách là các ID mô hình của Kimi Code. Hãy nhập ID chính xác: Kimi chạy ID gõ sai trên mô hình dự phòng của nó."
 }

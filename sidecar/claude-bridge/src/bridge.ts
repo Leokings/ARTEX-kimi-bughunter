@@ -2,7 +2,7 @@
 // Go provider only, so validation is about failing loudly on a version mismatch
 // rather than about untrusted input.
 
-import { oauthToken } from "./env.js";
+import { baseUrl, oauthToken } from "./env.js";
 import { bridgeError, scrub } from "./errors.js";
 import { listModels } from "./models.js";
 import type { BridgeEvent, Command, SessionOptions, TextBlock, ToolResult } from "./protocol.js";
@@ -53,6 +53,14 @@ export class Bridge {
             return;
           }
           {
+            const bad = badBaseUrl(cmd.options?.base_url);
+            if (bad) {
+              const error = bridgeError("bad_request", bad);
+              this.deps.emit({ type: "error", id: cmd.id, message: error.message, error });
+              return;
+            }
+          }
+          {
             const job = listModels(cmd.id, cmd.options, { ...this.deps, timeoutMs: this.deps.modelsTimeoutMs, signal: this.stopping.signal });
             this.jobs.add(job);
             try {
@@ -86,6 +94,11 @@ export class Bridge {
     }
     if (!oauthToken(options?.oauth_token)) {
       this.deps.emit({ type: "turn_error", session: id, turn, error: bridgeError("bad_request", "open needs options.oauth_token") });
+      return;
+    }
+    const bad = badBaseUrl(options?.base_url);
+    if (bad) {
+      this.deps.emit({ type: "turn_error", session: id, turn, error: bridgeError("bad_request", bad) });
       return;
     }
     const opts: SessionOptions = {
@@ -125,5 +138,15 @@ export class Bridge {
     this.stopping.abort();
     for (const s of [...this.sessions.values()]) s.close("sidecar shutting down");
     await Promise.allSettled([...this.jobs]);
+  }
+}
+
+/** Why a base_url cannot be used, or "" when it can (absent included). */
+function badBaseUrl(v: unknown): string {
+  try {
+    baseUrl(v);
+    return "";
+  } catch (e) {
+    return String((e as Error)?.message ?? e);
   }
 }

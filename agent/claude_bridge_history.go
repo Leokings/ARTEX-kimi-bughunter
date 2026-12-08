@@ -298,9 +298,9 @@ func bridgeOptionsDigest(o bridgeSessionOptions, credential string) bridgeOption
 	}
 	sort.Strings(tools)
 	rest, _ := json.Marshal(struct {
-		Model, Effort, Proxy, Credential string
-		Thinking                         *bridgeThinking
-	}{o.Model, o.Effort, o.Proxy, credential, o.Thinking})
+		Model, Effort, Proxy, Credential, BaseURL string
+		Thinking                                  *bridgeThinking
+	}{o.Model, o.Effort, o.Proxy, credential, o.BaseURL, o.Thinking})
 	return bridgeOptionsFP{system: digestOf([]byte(o.System)), tools: digestOf([]byte(strings.Join(tools, "\x01"))), rest: digestOf(rest)}
 }
 

@@ -7,6 +7,14 @@
 // inside that session. All of them are removed, inherited Claude credentials
 // and config directories included: the CLI runs only on the setup-token the
 // host passes, with a private config directory.
+//
+// A session with a base URL (an Anthropic-compatible endpoint such as Kimi
+// Code) runs the CLI on that endpoint instead: the host's credential becomes
+// ANTHROPIC_API_KEY, no OAuth token is set, and every model slot the CLI could
+// pick for a background request is pinned to the session model, so nothing
+// asks the endpoint for a Claude model it does not serve. Non-essential CLI
+// traffic (telemetry, update checks, error reports) is switched off so that
+// nothing goes to Anthropic.
 
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -30,8 +38,17 @@ const STRIP_EXACT = new Set([
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  // model slots: the host picks the model; a base-URL session pins them all
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_SMALL_FAST_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
   // behaviour switches the bridge owns
   "CLAUDE_AUTO_BACKGROUND_TASKS",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
   "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
   "CLAUDE_CODE_REFUSAL_FALLBACK_CATCH_ALL",
   "MCP_TOOL_TIMEOUT",
@@ -83,6 +100,40 @@ export interface SessionEnvOptions {
   configDir: string;
   proxy?: string;
   maxOutputTokens?: number;
+  /** Anthropic-compatible endpoint (validated with baseUrl); oauthToken is then its API key. */
+  baseUrl?: string;
+  /** The session model; a base-URL session pins every CLI model slot to it. */
+  model?: string;
+}
+
+/** CLI model slots a base-URL session pins to the session model. */
+export const PINNED_MODEL_SLOTS = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_SMALL_FAST_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+] as const;
+
+/**
+ * The trimmed base URL, "" when none. Anything but an absolute https URL
+ * without credentials throws: the endpoint receives the profile's API key.
+ */
+export function baseUrl(v: unknown): string {
+  const raw = typeof v === "string" ? v.trim() : "";
+  if (!raw) return "";
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error("base_url is not a valid URL");
+  }
+  if (u.protocol !== "https:") throw new Error("base_url must be an https URL");
+  if (u.username || u.password) throw new Error("base_url must not carry credentials");
+  if (u.search || u.hash) throw new Error("base_url must not carry a query or fragment");
+  return raw;
 }
 
 export function shouldStrip(name: string): boolean {
@@ -107,7 +158,18 @@ export function sdkEnv(base: Readonly<Record<string, string | undefined>>, opts:
   env.ANTHROPIC_API_KEY = undefined;
   env.ANTHROPIC_AUTH_TOKEN = undefined;
   Object.assign(env, SDK_ENV_DEFAULTS);
-  env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  const endpoint = baseUrl(opts.baseUrl);
+  if (endpoint) {
+    // The endpoint's API key, never the subscription login.
+    env.ANTHROPIC_BASE_URL = endpoint;
+    env.ANTHROPIC_API_KEY = token;
+    env.CLAUDE_CODE_OAUTH_TOKEN = undefined;
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+    const model = typeof opts.model === "string" ? opts.model.trim() : "";
+    if (model) for (const slot of PINNED_MODEL_SLOTS) env[slot] = model;
+  } else {
+    env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  }
   env.CLAUDE_CONFIG_DIR = opts.configDir;
   env.CLAUDE_SECURESTORAGE_CONFIG_DIR = opts.configDir;
   if (opts.proxy) {

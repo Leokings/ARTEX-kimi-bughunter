@@ -2,7 +2,7 @@
 // stdin (commands) and stdout (events); stderr carries logs only. PROTOCOL.md
 // is the prose version of this file and must change with it.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** A host tool as norma describes it: the schema is served to the CLI byte-identical. */
 export interface HostTool {
@@ -42,13 +42,24 @@ export interface SessionOptions {
   max_output_tokens?: number;
   /** http(s) proxy for the CLI's API traffic. Empty = direct; inherited *_PROXY variables are never used. */
   proxy?: string;
-  /** `claude setup-token` token the CLI runs on (required). */
+  /**
+   * The credential the CLI runs on (required): a `claude setup-token` token, or,
+   * with base_url, that endpoint's API key.
+   */
   oauth_token?: string;
+  /**
+   * An Anthropic-compatible endpoint the CLI sends its requests to instead of
+   * the Claude subscription (e.g. Kimi Code, https://api.kimi.com/coding/).
+   * Set: oauth_token is that endpoint's API key (ANTHROPIC_API_KEY). Empty: the
+   * Claude subscription login. https only.
+   */
+  base_url?: string;
 }
 
 export interface ModelsOptions {
   oauth_token?: string;
   proxy?: string;
+  base_url?: string;
 }
 
 export interface ModelEntry {

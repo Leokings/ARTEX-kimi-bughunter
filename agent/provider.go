@@ -159,7 +159,10 @@ const FormatBedrockGateway llm.Format = "bedrock-gateway"
 
 // FormatClaudeOAuth runs the model on a Claude subscription through the Claude
 // Agent SDK sidecar (see claude_bridge.go). Its key is the profile's
-// `claude setup-token` token (required); it has no base URL.
+// `claude setup-token` token (required) and it has no base URL. With a base
+// URL it runs the same Claude Code CLI on that Anthropic-compatible endpoint
+// instead (a coding plan such as Kimi Code), and the key is that endpoint's API
+// key; see claude_bridge_endpoint.go.
 const FormatClaudeOAuth llm.Format = "claude-oauth"
 
 // DefaultOllamaBaseURL is the base of Ollama's OpenAI-compatible endpoint the
@@ -366,11 +369,13 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		c.BaseURL = strings.TrimRight(strings.TrimSuffix(strings.TrimSuffix(c.BaseURL, "/invoke-with-response-stream"), "/invoke"), "/")
 	case "claude-oauth":
 		c.Format = FormatClaudeOAuth
-		// No endpoint is used: dropping it keeps a value typed before switching
-		// formats from being stored or compared as a route. The key is the token.
-		c.BaseURL = ""
+		// No base URL: the Claude subscription, keyed by its setup-token. A base
+		// URL is an Anthropic-compatible endpoint (Kimi Code) keyed by its API
+		// key; it is kept in the endpoint's canonical form so a saved key's route
+		// compares equal however the URL was typed.
+		c.BaseURL = normalizeBridgeBaseURL(baseURL)
 		if c.Model == "" {
-			c.Model = defaultClaudeOAuthModel
+			c.Model = defaultBridgeModel(c.BaseURL)
 		}
 	default:
 		c.Format = llm.FormatAnthropic

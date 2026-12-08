@@ -882,7 +882,7 @@ func TestClaudeBridgeSeedPrompt(t *testing.T) {
 }
 
 func TestClaudeOAuthConfig(t *testing.T) {
-	c := ConfigFrom("claude-oauth", "", "https://typed-before-switching.example", " sk-ant-oat01-typed ", "")
+	c := ConfigFrom("claude-oauth", "", " ", " sk-ant-oat01-typed ", "")
 	if c.Format != FormatClaudeOAuth || c.Model != defaultClaudeOAuthModel || c.BaseURL != "" || c.APIKey != "sk-ant-oat01-typed" {
 		t.Fatalf("ConfigFrom format=%s model=%s base=%q key kept=%v", c.Format, c.Model, c.BaseURL, c.APIKey == "sk-ant-oat01-typed")
 	}

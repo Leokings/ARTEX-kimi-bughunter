@@ -2886,5 +2886,11 @@
   "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Le travail s'est arrêté à un point propre et reprendra de lui-même le {time} ; aucun autre profil LLM n'est utilisé. Enregistrer le relance maintenant : si l'abonnement est toujours à sa limite, la tâche attend de nouveau.",
   "No token saved: this profile cannot be called until a CLAUDE_CODE_OAUTH_TOKEN is saved.": "Aucun jeton enregistré : ce profil ne peut pas être appelé tant qu'aucun CLAUDE_CODE_OAUTH_TOKEN n'est enregistré.",
   "No token configured": "Aucun jeton configuré",
-  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Exécutez <b>claude setup-token</b> sur une machine dotée d'un navigateur et collez le jeton ici ; il est stocké chiffré comme une clé d'API. Aucune clé d'API ni URL de base n'est utilisée."
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. No API key or base URL is used.": "Exécutez <b>claude setup-token</b> sur une machine dotée d'un navigateur et collez le jeton ici ; il est stocké chiffré comme une clé d'API. Aucune clé d'API ni URL de base n'est utilisée.",
+  "Create a key in the Kimi Code console and paste it here; it is stored encrypted. Claude Code runs on Kimi's Anthropic-compatible endpoint with this key, and no Claude login is used. Kimi's terms limit subscriptions to interactive use: automated runs can get the account limited.": "Créez une clé dans la console Kimi Code et collez-la ici ; elle est stockée chiffrée. Claude Code s'exécute sur le point d'accès compatible Anthropic de Kimi avec cette clé, et aucune connexion Claude n'est utilisée. Les conditions de Kimi réservent les abonnements à un usage interactif : des exécutions automatisées peuvent entraîner la limitation du compte.",
+  "International": "International",
+  "Kimi Code API key": "Clé API Kimi Code",
+  "Kimi Code endpoint": "Point d'accès Kimi Code",
+  "Mainland China": "Chine continentale",
+  "The list is Kimi Code's model IDs. Type an ID exactly: Kimi runs a mistyped one on its fallback model.": "La liste contient les identifiants de modèle de Kimi Code. Saisissez un identifiant exactement : Kimi exécute un identifiant mal saisi sur son modèle de repli."
 }

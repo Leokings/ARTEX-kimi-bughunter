@@ -1,4 +1,4 @@
-# claude-bridge protocol (version 4)
+# claude-bridge protocol (version 5)
 
 The Go provider (`agent/claude_bridge*.go`) starts `node dist/main.js` and talks
 to it over stdio:
@@ -7,14 +7,17 @@ to it over stdio:
 - **stdout**: events, one JSON object per line.
 - **stderr**: human-readable logs only (credential-scrubbed). Never parsed.
 
-The sidecar writes `{"type":"ready","protocol":4,"sdk_version":"0.3.337"}` once
+The sidecar writes `{"type":"ready","protocol":5,"sdk_version":"0.3.337"}` once
 at startup; the host refuses any other protocol version. Version 2 added the
 `rate_limit` and `session_init` events and the foreign-tool desync rule.
 Version 3 added the `refusal` turn error (with `category`): a refused reply no
 longer ends in `turn_done`, so a version 2 sidecar would hand a newer host a
 refusal as an ordinary answer. Version 4 added the per-session `oauth_token`
 option, now required, and the `models` command: a version 3 sidecar would
-ignore the token and run the session on its own login. When stdin closes it
+ignore the token and run the session on its own login. Version 5 added the
+optional `base_url` option (an Anthropic-compatible endpoint such as Kimi
+Code): a version 4 sidecar would ignore it and send that endpoint's API key to
+Anthropic as an OAuth token. When stdin closes it
 closes every session and exits, so a dead host never leaves Claude Code
 processes behind.
 
@@ -28,6 +31,18 @@ and every CLI runs with a private config directory
 (`CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`, created empty
 with mode 0700 at startup and removed on exit). The host sends the token saved in the
 profile; it has no other.
+
+**Endpoint sessions (`base_url`).** With `base_url` set (`open` or `models`),
+the CLI runs on that Anthropic-compatible endpoint instead of the Claude
+subscription: `ANTHROPIC_BASE_URL` is `base_url`, `oauth_token` becomes
+`ANTHROPIC_API_KEY` (never `CLAUDE_CODE_OAUTH_TOKEN`),
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` keeps telemetry, update checks and
+error reports away from Anthropic, and every CLI model slot (`ANTHROPIC_MODEL`,
+`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`,
+`ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`) is pinned to the
+session `model`, so no background request asks the endpoint for a Claude
+model. `base_url` must be an absolute `https` URL without credentials, query or
+fragment; anything else is refused with `bad_request` before a CLI starts.
 
 A **session** is one Agent SDK `query()` (one Claude Code CLI process). Its id
 is chosen by the host and is unique per sidecar process. A **turn** is one host

@@ -3,6 +3,7 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -134,7 +135,8 @@ func (s *Server) claudeUsageProfiles() ([]claudeUsageProfile, error) {
 		if err != nil {
 			return nil, err
 		}
-		if full == nil {
+		if full == nil || strings.TrimSpace(full.BaseURL) != "" {
+			// An endpoint profile (Kimi Code) gets no Claude usage reports.
 			continue
 		}
 		if key := agent.ClaudeCredentialKey(full.APIKey); key != "" {

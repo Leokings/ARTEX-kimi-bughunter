@@ -200,10 +200,10 @@ func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
 	// leaks into paths that assign it directly (the llm/test fallback).
 	p.APIKey = strings.TrimSpace(p.APIKey)
 	if p.Format == "claude-oauth" {
-		// The key is the profile's setup-token; a blank one keeps the saved
-		// token, as for any key. No endpoint is stored, and the Claude CLI makes the requests, so no session
-		// header or cache-key setting applies either.
-		p.BaseURL = ""
+		// The key is the profile's setup-token (or, with a base URL, that
+		// Anthropic-compatible endpoint's API key, e.g. Kimi Code); a blank one
+		// keeps the saved key, as for any key. The Claude CLI makes the
+		// requests, so no session header or cache-key setting applies.
 		p.SessionHeaderKey = ""
 		p.Options = llmpolicy.Options{SessionHeaderMode: llmpolicy.Off, SessionRecoveryMode: llmpolicy.Off, PromptCacheKeyMode: llmpolicy.Off}
 	}

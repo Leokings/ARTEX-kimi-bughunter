@@ -270,7 +270,7 @@ export class Session {
       // switch): the host owns model switches after a refusal.
       settings: { switchModelsOnFlag: false },
       cwd: this.cwd,
-      env: sdkEnv(this.deps.baseEnv, { oauthToken: oauthToken(o.oauth_token), configDir: this.deps.configDir, proxy: o.proxy, maxOutputTokens: o.max_output_tokens }),
+      env: sdkEnv(this.deps.baseEnv, { oauthToken: oauthToken(o.oauth_token), configDir: this.deps.configDir, proxy: o.proxy, maxOutputTokens: o.max_output_tokens, baseUrl: o.base_url, model: o.model }),
       ...(thinking ? { thinking } : {}),
       ...(o.effort ? { effort: o.effort } : {}),
       stderr: (s: string) => {
