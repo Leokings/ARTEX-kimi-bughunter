@@ -85,8 +85,11 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
 };
 const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 // claude-oauth defaults, mirrored from agent/claude_bridge.go (applied server-side when left empty).
-const CLAUDE_OAUTH_DEFAULT_MODEL = "claude-opus-5-5";
+const CLAUDE_OAUTH_DEFAULT_MODEL = "opus";
 const CLAUDE_OAUTH_DEFAULT_EFFORT = "high";
+const SERVER_LOGIN_HINT = t(
+  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.",
+);
 const EFFORT_LEVELS: { value: string; label: string }[] = [
   { value: NONE, label: t("Not sent (default)") },
   { value: "low", label: "low" },
@@ -129,7 +132,11 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
       hint: m.last_error,
     };
   }
-  return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
+  return {
+    label: t("Healthy"),
+    cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
+    hint: p.format === "claude-oauth" && !p.api_key_hint ? SERVER_LOGIN_HINT : undefined,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -361,6 +368,7 @@ function profileFormOf(profile: LLMProfile | null): ProfileForm {
     baseUrl: profile?.base_url ?? "",
     proxy: profile?.proxy ?? "",
     apiKey: "",
+    clearApiKey: false,
     rps: String(profile?.rate_per_second ?? 0),
     rpm: String(profile?.rate_per_minute ?? 0),
     cw: String(profile?.context_window_k ?? 0),
@@ -410,6 +418,7 @@ function ProfileSheet({
     baseUrl,
     proxy,
     apiKey,
+    clearApiKey,
     rps,
     rpm,
     cw,
@@ -430,12 +439,14 @@ function ProfileSheet({
     clearCustomHeaders,
     retry,
   } = form;
-  const { items: models, open: modelsOpen, query: modelQuery } = state.models;
+  const { items: models, open: modelsOpen, query: modelQuery, info: modelInfo, error: modelsError } = state.models;
   const testing = state.requests.test.pending;
   const saving = state.requests.save.pending;
   const loadingModels = state.requests.models.pending;
-  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>) =>
+  const setField = (patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders" | "clearApiKey">>) =>
     dispatch({ type: "formFieldChanged", patch });
+  const formatRef = React.useRef(format);
+  formatRef.current = format;
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
@@ -446,6 +457,12 @@ function ProfileSheet({
 
   const profileId = profile ? Number(profile.id) : undefined;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per opening of a profile, with its stored values
+  React.useEffect(() => {
+    if (!open || profile?.format !== "claude-oauth") return;
+    void loadModels({ silent: true, format: "claude-oauth", apiKey: "", proxy: profile.proxy ?? "" });
+  }, [open, profile]);
+
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
   const filteredModels = React.useMemo(() => {
@@ -454,19 +471,25 @@ function ProfileSheet({
     return models.filter((m) => m.toLowerCase().includes(q));
   }, [models, modelQuery]);
 
-  async function loadModels() {
+  async function loadModels(opts: { silent?: boolean; format?: ProfileFormat; apiKey?: string; proxy?: string } = {}) {
     if (loadingModels) return;
+    const f = opts.format ?? format;
     dispatch({ type: "modelsLoadStarted" });
     try {
-      const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      const r = await api.fetchLLMModels(f, baseUrl, opts.apiKey ?? apiKey, opts.proxy ?? proxy, profileId);
+      if (formatRef.current !== f) return;
       if (r.ok && r.models && r.models.length > 0) {
-        dispatch({ type: "modelsLoaded", models: r.models });
-        toast.success(t("Loaded {count} models", { count: r.models.length }));
+        dispatch({ type: "modelsLoaded", models: r.models, info: r.model_info, open: !opts.silent });
+        if (!opts.silent) toast.success(t("Loaded {count} models", { count: r.models.length }));
       } else {
-        toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));
+        const error = t("Failed to load models: {error}", { error: r.error ?? t("no models returned") });
+        dispatch({ type: "modelsLoadFailed", error });
+        if (!opts.silent) toast.error(error);
       }
     } catch (e) {
-      toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
+      const error = t("Error loading models: {error}", { error: (e as Error).message });
+      dispatch({ type: "modelsLoadFailed", error });
+      if (!opts.silent) toast.error(error);
     } finally {
       dispatch({ type: "request/finished", key: "models" });
     }
@@ -547,6 +570,7 @@ function ProfileSheet({
         base_url: baseUrl.trim(),
         proxy: proxy.trim(),
         api_key: apiKey,
+        clear_api_key: format === "claude-oauth" && clearApiKey && !apiKey.trim(),
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
@@ -587,6 +611,8 @@ function ProfileSheet({
     }
   }
 
+  const currentModelInfo = modelInfo[model.trim()];
+  const tokenHint = profile?.format === "claude-oauth" ? keyHint : "";
   let keyPlaceholder = "sk-…";
   let keyLabel = "API Key";
   let basePlaceholder = "https://api.openai.com/v1";
@@ -662,6 +688,13 @@ function ProfileSheet({
                       effort: effort === NONE ? CLAUDE_OAUTH_DEFAULT_EFFORT : effort,
                     });
                   }
+                  if ((v === "claude-oauth") !== (format === "claude-oauth")) {
+                    dispatch({ type: "tokenChanged", apiKey: "" });
+                  }
+                  if (v === "claude-oauth" && format !== "claude-oauth") {
+                    formatRef.current = "claude-oauth";
+                    void loadModels({ silent: true, format: "claude-oauth", apiKey: "" });
+                  }
                 }}
               >
                 <SelectTrigger>
@@ -674,7 +707,7 @@ function ProfileSheet({
                   <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
-                  <SelectItem value="claude-oauth">Claude subscription (OAuth)</SelectItem>
+                  <SelectItem value="claude-oauth">Claude OAuth</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -700,7 +733,7 @@ function ProfileSheet({
                     size="icon"
                     className="shrink-0"
                     disabled={loadingModels || format === "bedrock-gateway"}
-                    onClick={loadModels}
+                    onClick={() => void loadModels()}
                     title={t("Load available models from the API")}
                   >
                     {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
@@ -725,31 +758,85 @@ function ProfileSheet({
                           {t("No model matches “{query}”", { query: modelQuery.trim() })}
                         </p>
                       ) : (
-                        filteredModels.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                            onClick={() => dispatch({ type: "modelPicked", model: m })}
-                          >
-                            {m}
-                          </button>
-                        ))
+                        filteredModels.map((m) => {
+                          const info = modelInfo[m];
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                              onClick={() => dispatch({ type: "modelPicked", model: m })}
+                            >
+                              {info?.display_name ? (
+                                <span className="grid gap-0.5 font-sans">
+                                  <span className="flex items-baseline justify-between gap-2">
+                                    <span className="font-medium">{info.display_name}</span>
+                                    <code className="truncate font-mono text-muted-foreground">{m}</code>
+                                  </span>
+                                  {info.description && (
+                                    <span className="text-muted-foreground">{info.description}</span>
+                                  )}
+                                </span>
+                              ) : (
+                                m
+                              )}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   </PopoverContent>
                 )}
               </Popover>
             </div>
+            {format === "claude-oauth" && (
+              <p className="text-muted-foreground text-xs">
+                {currentModelInfo?.display_name
+                  ? [currentModelInfo.display_name, currentModelInfo.description].filter(Boolean).join(" · ")
+                  : t(
+                      "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.",
+                    )}
+                {modelsError && <span className="block text-destructive">{modelsError}</span>}
+              </p>
+            )}
           </div>
 
           {format === "claude-oauth" ? (
-            <p className="text-muted-foreground text-xs">
-              Signs in with the Claude subscription of the machine running ARTEX (
-              <code className="font-mono">claude</code> login), or with{" "}
-              <code className="font-mono">CLAUDE_CODE_OAUTH_TOKEN</code> from{" "}
-              <code className="font-mono">claude setup-token</code> in a container; no API key or base URL is used.
-            </p>
+            <div className="grid gap-2">
+              <Label htmlFor="p-oauth-token">CLAUDE_CODE_OAUTH_TOKEN</Label>
+              <Input
+                id="p-oauth-token"
+                type="password"
+                className="font-mono"
+                placeholder={
+                  tokenHint ? t("Set ({hint}); leave empty to keep it", { hint: tokenHint }) : "sk-ant-oat01-…"
+                }
+                value={apiKey}
+                onChange={(e) => dispatch({ type: "tokenChanged", apiKey: e.target.value })}
+                // Same as the API key field: keep password managers from filling this site's password in here.
+                autoComplete="new-password"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+              />
+              <p className="text-muted-foreground text-xs">
+                {rich(
+                  t(
+                    "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.",
+                  ),
+                )}
+              </p>
+              {tokenHint && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={clearApiKey}
+                    onChange={(e) => dispatch({ type: "clearTokenChanged", clear: e.target.checked })}
+                  />
+                  {t("Remove the saved token and use the server's token")}
+                </label>
+              )}
+            </div>
           ) : (
             <div className="grid gap-2">
               <Label htmlFor="p-base-url">
@@ -1311,6 +1398,9 @@ export default function LLMPage() {
 
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
                       {p.api_key_hint && <span>{p.api_key_hint}</span>}
+                      {p.format === "claude-oauth" && !p.api_key_hint && (
+                        <span title={SERVER_LOGIN_HINT}>{t("Server token")}</span>
+                      )}
                       <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
                       {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
                       {p.reasoning_effort && (

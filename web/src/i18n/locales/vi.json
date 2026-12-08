@@ -2881,5 +2881,14 @@
   "This login may not read usage (HTTP 403). A claude setup-token token lacks the user:profile scope: set ARTEX_CLAUDE_LOGIN_FILE to a Claude CLI login file.": "Đăng nhập này không được đọc mức sử dụng (HTTP 403). Token từ claude setup-token thiếu phạm vi user:profile: hãy đặt ARTEX_CLAUDE_LOGIN_FILE trỏ tới tệp đăng nhập của Claude CLI.",
   "The usage endpoint is rate-limited.": "Endpoint mức sử dụng đang bị giới hạn tốc độ.",
   "The usage endpoint returned an error.": "Endpoint mức sử dụng trả về lỗi.",
-  "Could not reach the usage endpoint.": "Không thể kết nối endpoint mức sử dụng."
+  "Could not reach the usage endpoint.": "Không thể kết nối endpoint mức sử dụng.",
+  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.": "Chưa lưu token: hồ sơ này chạy bằng CLAUDE_CODE_OAUTH_TOKEN của máy chủ. Nếu không có, hồ sơ sẽ lỗi.",
+  "Remove the saved token and use the server's token": "Xóa token đã lưu và dùng token của máy chủ",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.": "Chạy <b>claude setup-token</b> trên một máy có trình duyệt rồi dán token vào đây; token được lưu mã hóa giống như API key. Nếu để trống, hệ thống dùng CLAUDE_CODE_OAUTH_TOKEN của máy chủ. Không dùng API key hay base URL.",
+  "Save and resume now": "Lưu và tiếp tục ngay",
+  "Server token": "Token của máy chủ",
+  "Subscription limit · resumes {time}": "Giới hạn gói đăng ký · tiếp tục lúc {time}",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "Danh sách gồm các mô hình mà Anthropic Models API trả về cho token này, hoặc danh sách của Claude Code nếu yêu cầu đó thất bại; bạn cũng có thể nhập bất kỳ ID mô hình đầy đủ nào.",
+  "Waiting for the Claude subscription to reset": "Đang chờ gói đăng ký Claude được đặt lại",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "Công việc đã dừng ở một điểm an toàn và sẽ tự tiếp tục lúc {time}; không dùng hồ sơ LLM nào khác. Lưu sẽ tiếp tục ngay: nếu gói đăng ký vẫn ở giới hạn, tác vụ sẽ chờ tiếp."
 }

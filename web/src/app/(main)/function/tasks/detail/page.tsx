@@ -127,7 +127,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
     : task.llm_rotate
       ? t("Worker rotation ({count})", { count: chain.length })
       : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
-  if (waitingUntil) currentLabel = `Subscription limit · resumes ${waitingUntil}`;
+  if (waitingUntil) currentLabel = t("Subscription limit · resumes {time}", { time: waitingUntil });
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
   const currentTitle = [
@@ -143,7 +143,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   if (terminal) editorDescription = t("The task has ended; changes only affect subsequent main agent conversations.");
   let saveLabel = t("Save");
   if (exhausted) saveLabel = t("Save and reset");
-  if (waitingUntil) saveLabel = "Save and resume now";
+  if (waitingUntil) saveLabel = t("Save and resume now");
   if (saving) saveLabel = t("Saving");
 
   const syncDraft = React.useCallback(() => {
@@ -209,10 +209,12 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         {waitingUntil && (
           <Alert>
             <ClockIcon />
-            <AlertTitle>Waiting for the Claude subscription to reset</AlertTitle>
+            <AlertTitle>{t("Waiting for the Claude subscription to reset")}</AlertTitle>
             <AlertDescription>
-              Work stopped at a clean point and resumes on its own at {waitingUntil}; no other LLM profile is used.
-              Saving resumes it now: if the subscription is still at its limit, the task waits again.
+              {t(
+                "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.",
+                { time: waitingUntil },
+              )}
               {task.llm_wait_reason ? ` (${task.llm_wait_reason})` : ""}
             </AlertDescription>
           </Alert>

@@ -1191,6 +1191,14 @@ export type LLMPolicyInput = Pick<
   "session_header_key" | "session_header_mode" | "session_recovery_mode" | "prompt_cache_key_mode"
 > & { provider: string; base_url: string };
 
+// One entry of a claude-oauth model list (POST /api/llm/models model_info).
+export interface LLMModelInfo {
+  value: string;
+  resolved_model?: string;
+  display_name?: string;
+  description?: string;
+}
+
 export interface LLMProfile {
   id: string;
   name: string;

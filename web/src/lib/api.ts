@@ -63,6 +63,7 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  LLMModelInfo,
   LLMPoolStatus,
   LLMProfile,
   LLMRecordDetail,
@@ -1297,6 +1298,7 @@ export const api = {
     base_url?: string;
     proxy?: string;
     api_key?: string; // blank on update keeps the existing key
+    clear_api_key?: boolean; // claude-oauth: remove the saved token (ignored when api_key is set)
     rate_per_second?: number;
     rate_per_minute?: number;
     context_window_k?: number;
@@ -1331,7 +1333,7 @@ export const api = {
   llmRetryPolicy: () => get<LLMRetryPolicy>("/llm/retry-policy"),
   saveLLMRetryPolicy: (p: LLMRetryPolicy) => post<LLMRetryPolicy>("/llm/retry-policy", p),
   fetchLLMModels: (provider: string, base_url: string, api_key: string, proxy = "", profile_id?: number) =>
-    post<{ ok: boolean; error?: string; models?: string[] }>("/llm/models", {
+    post<{ ok: boolean; error?: string; models?: string[]; model_info?: LLMModelInfo[] }>("/llm/models", {
       provider,
       base_url,
       api_key,

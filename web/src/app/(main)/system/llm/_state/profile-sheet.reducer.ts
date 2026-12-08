@@ -6,7 +6,7 @@ import {
   requestReducer,
 } from "@/lib/reducers/request";
 import { setSlice } from "@/lib/reducers/slice";
-import type { LLMProfile, LLMRetryOverride } from "@/lib/types";
+import type { LLMModelInfo, LLMProfile, LLMRetryOverride } from "@/lib/types";
 
 export function profileAffinityModes(
   profile?: Partial<LLMProfile> | null,
@@ -20,7 +20,8 @@ export function profileAffinityModes(
 
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
 // keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1);
-// "claude-oauth" runs on a Claude subscription login (no key, no base URL).
+// "claude-oauth" runs on a Claude subscription token (`claude setup-token`; left
+// empty, the server's CLAUDE_CODE_OAUTH_TOKEN), with no base URL.
 export type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway" | "claude-oauth";
 
 export type ProfileForm = {
@@ -32,6 +33,7 @@ export type ProfileForm = {
   baseUrl: string;
   proxy: string;
   apiKey: string;
+  clearApiKey: boolean;
   rps: string;
   rpm: string;
   /** Context window (K tokens); 0 = default 200K. */
@@ -67,6 +69,8 @@ export type ModelPicker = {
   open: boolean;
   /** Filter text for the loaded list; reset on open/close. */
   query: string;
+  info: Record<string, LLMModelInfo>;
+  error: string;
 };
 
 type ProfileSheetRequest = "test" | "save" | "models";
@@ -83,19 +87,22 @@ export type ProfileSheetAction =
   | { type: "opened"; form: ProfileForm; keyHint: string }
   | {
       type: "formFieldChanged";
-      patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders">>;
+      patch: Partial<Omit<ProfileForm, "customHeaders" | "clearCustomHeaders" | "clearApiKey">>;
     }
+  | { type: "tokenChanged"; apiKey: string }
+  | { type: "clearTokenChanged"; clear: boolean }
   /** Typing new headers cancels "clear saved headers". */
   | { type: "customHeadersChanged"; customHeaders: string }
   /** Ticking "clear saved headers" empties the typed headers. */
   | { type: "clearCustomHeadersChanged"; clear: boolean }
   | { type: "modelsLoadStarted" }
-  | { type: "modelsLoaded"; models: string[] }
+  | { type: "modelsLoaded"; models: string[]; info?: LLMModelInfo[]; open?: boolean }
+  | { type: "modelsLoadFailed"; error: string }
   | { type: "modelsOpenChanged"; open: boolean }
   | { type: "modelQueryChanged"; query: string }
   | { type: "modelPicked"; model: string };
 
-const CLOSED_PICKER: ModelPicker = { items: [], open: false, query: "" };
+const CLOSED_PICKER: ModelPicker = { items: [], open: false, query: "", info: {}, error: "" };
 
 export function createProfileSheetState(form: ProfileForm, keyHint: string): ProfileSheetState {
   return { form, keyHint, models: CLOSED_PICKER, requests: createRequests(["test", "save", "models"]) };
@@ -117,14 +124,28 @@ export function profileSheetReducer(state: ProfileSheetState, action: ProfileShe
       const customHeaders = action.clear ? "" : state.form.customHeaders;
       return { ...state, form: { ...state.form, clearCustomHeaders: action.clear, customHeaders } };
     }
+    case "tokenChanged":
+      return { ...state, form: { ...state.form, apiKey: action.apiKey, clearApiKey: false } };
+    case "clearTokenChanged": {
+      const apiKey = action.clear ? "" : state.form.apiKey;
+      return { ...state, form: { ...state.form, clearApiKey: action.clear, apiKey } };
+    }
     case "modelsLoadStarted":
       return {
         ...state,
-        models: { ...state.models, items: [], query: "" },
+        models: { ...state.models, items: [], query: "", info: {}, error: "" },
         requests: requestReducer<ProfileSheetRequest>(state.requests, { type: "request/started", key: "models" }),
       };
-    case "modelsLoaded":
-      return { ...state, models: { ...state.models, items: action.models, open: true } };
+    case "modelsLoaded": {
+      const info: Record<string, LLMModelInfo> = {};
+      for (const m of action.info ?? []) if (m?.value) info[m.value] = m;
+      return {
+        ...state,
+        models: { ...state.models, items: action.models, info, error: "", open: action.open ?? true },
+      };
+    }
+    case "modelsLoadFailed":
+      return { ...state, models: { ...state.models, error: action.error } };
     case "modelsOpenChanged":
       return {
         ...state,

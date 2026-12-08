@@ -2881,5 +2881,14 @@
   "This login may not read usage (HTTP 403). A claude setup-token token lacks the user:profile scope: set ARTEX_CLAUDE_LOGIN_FILE to a Claude CLI login file.": "Este login não pode ler o uso (HTTP 403). Um token do claude setup-token não tem o escopo user:profile: defina ARTEX_CLAUDE_LOGIN_FILE como um arquivo de login da CLI do Claude.",
   "The usage endpoint is rate-limited.": "O endpoint de uso está com limite de requisições.",
   "The usage endpoint returned an error.": "O endpoint de uso retornou um erro.",
-  "Could not reach the usage endpoint.": "Não foi possível acessar o endpoint de uso."
+  "Could not reach the usage endpoint.": "Não foi possível acessar o endpoint de uso.",
+  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.": "Nenhum token salvo: este perfil usa o CLAUDE_CODE_OAUTH_TOKEN do servidor. Sem ele, falha.",
+  "Remove the saved token and use the server's token": "Remover o token salvo e usar o token do servidor",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.": "Execute <b>claude setup-token</b> em uma máquina com navegador e cole o token aqui; ele é armazenado criptografado como uma chave de API. Se ficar em branco, será usado o CLAUDE_CODE_OAUTH_TOKEN do servidor. Nenhuma chave de API ou URL base é usada.",
+  "Save and resume now": "Salvar e retomar agora",
+  "Server token": "Token do servidor",
+  "Subscription limit · resumes {time}": "Limite da assinatura · retoma em {time}",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "A lista traz os modelos que a API Models da Anthropic retorna para este token, ou a lista do Claude Code se essa requisição falhar; também é possível digitar qualquer ID de modelo completo.",
+  "Waiting for the Claude subscription to reset": "Aguardando a redefinição da assinatura do Claude",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "O trabalho parou em um ponto seguro e será retomado sozinho em {time}; nenhum outro perfil de LLM é usado. Salvar retoma agora: se a assinatura ainda estiver no limite, a tarefa volta a aguardar."
 }

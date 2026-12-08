@@ -2881,5 +2881,14 @@
   "This login may not read usage (HTTP 403). A claude setup-token token lacks the user:profile scope: set ARTEX_CLAUDE_LOGIN_FILE to a Claude CLI login file.": "该登录无权读取用量（HTTP 403）。claude setup-token 生成的令牌没有 user:profile 权限范围：请把 ARTEX_CLAUDE_LOGIN_FILE 指向 Claude CLI 的登录文件。",
   "The usage endpoint is rate-limited.": "用量接口被限流。",
   "The usage endpoint returned an error.": "用量接口返回了错误。",
-  "Could not reach the usage endpoint.": "无法连接用量接口。"
+  "Could not reach the usage endpoint.": "无法连接用量接口。",
+  "No token saved: this profile runs on the server's CLAUDE_CODE_OAUTH_TOKEN. Without one it fails.": "未保存 Token：此配置使用服务器的 CLAUDE_CODE_OAUTH_TOKEN。没有它就会失败。",
+  "Remove the saved token and use the server's token": "移除已保存的 Token，改用服务器的 Token",
+  "Run <b>claude setup-token</b> on a machine with a browser and paste the token here; it is stored encrypted like an API key. Left empty, the server's CLAUDE_CODE_OAUTH_TOKEN is used. No API key or base URL is used.": "在有浏览器的机器上运行 <b>claude setup-token</b>，然后把 Token 粘贴到这里；它会像 API Key 一样加密保存。留空时使用服务器的 CLAUDE_CODE_OAUTH_TOKEN。不使用 API Key 或 Base URL。",
+  "Save and resume now": "保存并立即恢复",
+  "Server token": "服务器 Token",
+  "Subscription limit · resumes {time}": "订阅已达额度上限 · {time} 恢复",
+  "The list is the models the Anthropic Models API returns for this token, or Claude Code's list if that request fails; any full model ID can be typed instead.": "此列表为 Anthropic Models API 为该令牌返回的模型；若该请求失败，则显示 Claude Code 的列表。也可以直接输入任意完整的模型 ID。",
+  "Waiting for the Claude subscription to reset": "正在等待 Claude 订阅额度重置",
+  "Work stopped at a clean point and resumes on its own at {time}; no other LLM profile is used. Saving resumes it now: if the subscription is still at its limit, the task waits again.": "工作已在安全的位置停下，将于 {time} 自动恢复；不会使用其他 LLM 配置。保存可立即恢复：如果订阅仍处于额度上限，任务会再次等待。"
 }
